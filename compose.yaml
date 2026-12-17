@@ -1,0 +1,20 @@
+services:
+  tickets:
+    build: .
+    image: tentickets:local
+    ports:
+      - "127.0.0.1:7310:7310"
+    environment:
+      # If using a TLS proxy, set this to the exact browser-facing origin instead.
+      TEN_ORIGIN: ${TEN_ORIGIN:-http://127.0.0.1:7310}
+    volumes:
+      - tickets-data:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s
+volumes:
+  tickets-data:

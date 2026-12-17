@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  RUSTUP_TOOLCHAIN: 1.99.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  check:
+    name: Linux / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and the matching WebAssembly tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Check the server and the WebAssembly client
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p tentickets-web --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo test --workspace --locked
+          docker compose config --quiet
+      - name: Build and verify the extracted native bundle
+        run: bash scripts/package.sh
+      - name: Two browser sessions and live MCP changes
+        if: matrix.arch == 'x86_64'
+        run: |
+          if [[ -n "${CHROMEWEBDRIVER:-}" ]]; then export PATH="$CHROMEWEBDRIVER:$PATH"; fi
+          chromedriver --version
+          google-chrome --version
+          export TEN_TEST_CHROME="$(command -v google-chrome)"
+          python3 scripts/browser.py
+          python3 web/check_ui.py
+      - name: Exercise the seeded load and memory guard
+        run: python3 scripts/bench.py --idle 3 --seconds 20
+      - name: Pass the tested tarball to the tag workflow
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.arch }}
+          path: target/packages/10tickets-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

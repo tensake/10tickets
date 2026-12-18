@@ -23,7 +23,12 @@ pub fn confirmed(f: &FormData, mut v: V) -> V {
     v
 }
 
+fn languages() -> Vec<(String, String)> {
+    pairs(&[("en", "English"), ("ru", "Русский"), ("ja", "日本語")])
+}
+
 pub fn sign_in(c: Ctx) -> AnyView {
+    let open = c.me.with_untracked(|m| yes(m, "registration_open"));
     let fresh = c.me.with_untracked(|m| yes(m, "bootstrap"));
     let hash = window().location().hash().unwrap_or_default();
     let invite = hash
@@ -40,7 +45,9 @@ pub fn sign_in(c: Ctx) -> AnyView {
     view!{
         <main class="auth">
         <div class="auth-bar"><div class="brand"><img width="34" height="30" src="/mark.svg" alt=""/>"10Tickets"</div>
-          {action(c.t("Русский","English"),move ||c.ru.update(|v|*v = !*v))}</div>
+          <select class="ak-input" aria-label=c.t("Language","Язык") on:change=move |e|c.lang.set(match event_target_value(&e).as_str(){"ru"=>"ru","ja"=>"ja",_=>"en"})>
+              {options(languages(),c.lang.get_untracked().into())}
+          </select></div>
         <section class="access">
             <div class="print" aria-hidden="true">
                 <div class="stock"><span>"10 / T"</span><span>"№ 0001"</span></div>
@@ -59,7 +66,7 @@ pub fn sign_in(c: Ctx) -> AnyView {
                 let login=mode=="login";
                 let title=match mode{
                     "bootstrap"=>c.t("Create your workspace","Создайте пространство"),
-                    "join"=>c.t("Join a workspace","Войти по приглашению"),
+                    "join"=>c.t("Create account","Создать аккаунт"),
                     "recover"=>c.t("Recover your account","Восстановить доступ"),
                     _=>c.t("Sign in","Войти")
                 };
@@ -76,8 +83,13 @@ pub fn sign_in(c: Ctx) -> AnyView {
                     }
                     let mut data=confirmed(&f,json!({"username":user}));
                     if start{for k in ["workspace","project","key","setup_key"]{data[k]=val(&f,k).into();}}
-                    if join{data["invite"]=val(&f,"invite").into();}
-                    c.submit(if join{"accept_invite"}else{mode},data,move |v|{
+                    let op=if join {
+                        let raw=val(&f,"invite");
+                        let code=raw.split("#invite=").last().unwrap_or_default().trim();
+                        if !code.is_empty(){data["invite"]=code.into();}
+                        if code.is_empty()||code.starts_with("reg_"){"register"}else{"accept_invite"}
+                    }else{mode};
+                    c.submit(op,data,move |v|{
                         if join{let _=window().history().and_then(|h|h.replace_state_with_url(&JsValue::NULL,"",Some("/")));}
                         c.enter(v);
                     });
@@ -87,7 +99,10 @@ pub fn sign_in(c: Ctx) -> AnyView {
                         <p>{c.t("Enter the key from your server’s setup.key file or TEN_SETUP_KEY.","Введите ключ из файла setup.key на сервере или из TEN_SETUP_KEY.")}</p>
                         <Field label=c.t("Setup key","Ключ настройки")><input class="ak-input" name="setup_key" autocomplete="off" type="password" required/></Field>
                     })}
-                    {join.then(||input("invite",c.t("Invitation code","Код приглашения"),invite,true))}
+                    {join.then(||view!{
+                        {(!open).then(||view!{<p>{c.t("Registration is by invitation. Ask the instance admin for a code.","Регистрация по приглашению. Запросите код у администратора сервера.")}</p>})}
+                        {input("invite",if open{c.t("Invitation code (optional)","Код приглашения (необязательно)")}else{c.t("Invitation code","Код приглашения")},invite,!open)}
+                    })}
                     <Field label=c.t("Username","Имя пользователя")>
                         <input name="username" class="ak-input" autocomplete="username" required minlength="2" maxlength="48" autocapitalize="none" spellcheck="false"/>
                     </Field>
@@ -105,7 +120,7 @@ pub fn sign_in(c: Ctx) -> AnyView {
                     {(!start).then(||view!{<div class="line">
                         {if login{
                             view!{
-                                {action(c.t("Join workspace","Присоединиться"),move ||page.set("join"))}
+                                {action(if open{c.t("Create account","Создать аккаунт")}else{c.t("Use invitation code","Ввести код приглашения")},move ||page.set("join"))}
                                 {action(c.t("Forgot password?","Забыли пароль?"),move ||page.set("recover"))}
                             }.into_any()
                         }else{action(c.t("Back to sign in","Назад ко входу"),move ||page.set("login"))}}
@@ -117,27 +132,9 @@ pub fn sign_in(c: Ctx) -> AnyView {
     }.into_any()
 }
 
-pub fn settings(c: Ctx) -> AnyView {
-    let user = c.me.with_untracked(|m| m["user"].clone());
-    let proposed = RwSignal::new(c.theme.get_untracked());
-    let totp = yes(&user, "totp");
-    view!{<div class="columns">
-        <form id="preferences" class="stack panel" on:submit=move |e|{
-            let f=form(e);
-            c.submit("update_profile",json!({"display_name":val(&f,"display_name"),"avatar":val(&f,"avatar"),"theme":val(&f,"theme"),"locale":val(&f,"locale"),"density":val(&f,"density")}),move |v|{
-                c.profile(v);c.refresh();
-            });
-        }>
-            <h2>{c.t("Your profile","Ваш профиль")}</h2>
-            {input("display_name",c.t("Display name","Отображаемое имя"),txt(&user,"display_name"),true)}
-            {input("avatar",c.t("Avatar · initials or emoji","Аватар · инициалы или эмодзи"),txt(&user,"avatar"),false)}
-            <div class="duo">
-                {pick("locale",c.t("Language","Язык"),pairs(&[("en","English"),("ru","Русский")]),txt(&user,"locale"))}
-                {pick("density",c.t("Density","Плотность"),pairs(&[("compact",c.t("Compact","Компактная")),("comfortable",c.t("Comfortable","Обычная"))]),txt(&user,"density"))}
-            </div>
-            {submit(c,c.t("Save preferences","Сохранить настройки"))}
-            <ThemeSelector name="theme" label=c.t("Theme","Тема") selected=proposed preview=ThemePreview::Swatches on_change=Callback::new(move |v:ThemeId|{proposed.set(v);c.theme.set(v);})/>
-        </form>
+fn authentication(c: Ctx) -> AnyView {
+    let totp = c.me.with_untracked(|m| yes(&m["user"], "totp"));
+    view!{
         <div class="stack">
             <section class="stack panel">
                 <h2>{c.t("Personal tokens","Личные токены")}</h2>
@@ -195,7 +192,7 @@ pub fn settings(c: Ctx) -> AnyView {
                 </form>
             </section>
         </div>
-    </div>}.into_any()
+    }.into_any()
 }
 fn revoke(c: Ctx, op: &'static str, data: V) -> AnyView {
     view! {<form class="stack" on:submit=move |e|c.change(op,confirmed(&form(e),data.clone()))>
@@ -211,4 +208,355 @@ pub fn reset_form(id: &str) {
     {
         f.reset();
     }
+}
+
+pub fn settings(c: Ctx) -> AnyView {
+    let wid = c.work.get_untracked();
+    let workspace = c.ws.with_untracked(|ws| {
+        ws.iter()
+            .find(|w| num(w, "id") == wid)
+            .cloned()
+            .unwrap_or_default()
+    });
+    let admin = matches!(workspace["role"].as_str(), Some("admin" | "owner"));
+    let mut pages = vec![
+        ("profile", c.t("Profile", "Профиль")),
+        ("appearance", c.t("Appearance", "Внешний вид")),
+        ("authentication", c.t("Authentication", "Аутентификация")),
+    ];
+    if c.me.with_untracked(|m| yes(&m["user"], "instance_admin")) {
+        pages.push(("users", c.t("Users", "Пользователи")));
+    }
+    if admin {
+        pages.push(("invites", c.t("Invites", "Приглашения")));
+    }
+    let tab = c.route.with_untracked(|r| r.tab.clone());
+    let current = pages
+        .iter()
+        .find(|(key, _)| *key == tab)
+        .map(|p| p.0)
+        .unwrap_or("profile");
+    let items = pages
+        .into_iter()
+        .map(|(key, name)| NavItem::new(key, name, c.href(&format!("settings/{key}"))))
+        .collect::<Vec<_>>();
+    view! {
+        <div class="settings-layout">
+            <NavList items=items current=current.to_owned() label=label(c,"settings")/>
+            <div class="stack">
+                {match current{
+                    "profile"=>profile(c),
+                    "authentication"=>authentication(c),
+                    "users"=>users(c),
+                    "invites"=>invites(c,workspace),
+                    _=>appearance(c)
+                }}
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+fn users(c: Ctx) -> AnyView {
+    records::paged(c, "list_users", json!({}), move |v| {
+        let open = yes(v, "registration_open");
+        let codes = rows(v, "invites");
+        let accounts = items(v);
+        view!{
+            <Section class="stack">
+                <div class="spread">
+                    <h2>{c.t("Instance registration","Регистрация на сервере")}</h2>
+                    <Badge tone=if open{Tone::Warning}else{Tone::Info}>{if open {c.t("Public","Открыта")}else{c.t("Invite only","По приглашению")}}</Badge>
+                </div>
+                <p>{c.t("Public registration lets anyone create an account. New accounts start without workspace access.","При открытой регистрации любой может создать аккаунт. Новые аккаунты не получают доступ к пространствам.")}</p>
+                <form id="registration" method="post" class="stack" on:submit=move |e|{
+                    let f=form(e);
+                    c.submit("set_registration",confirmed(&f,json!({"registration_open":f.has("registration_open")})),move |_|{reset_form("registration");c.refresh();});
+                }>
+                    <Checkbox name="registration_open".to_string() checked=open label=c.t("Allow public registration","Разрешить открытую регистрацию")/>
+                    {reauth(c)}
+                    {submit(c,c.t("Save registration settings","Сохранить настройки регистрации"))}
+                </form>
+            </Section>
+            <Section class="stack">
+                <h2>{c.t("Registration codes","Коды регистрации")}</h2>
+                <p>{c.t("Each code creates one account and expires in 48 hours. Use Invites to grant access to a workspace.","Каждый код создаёт один аккаунт и действует 48 часов. Доступ к пространству выдаётся в разделе «Приглашения».")}</p>
+                <form id="registration-invite" class="stack" method="post" on:submit=move |e|{
+                    c.submit("create_registration_invite",confirmed(&form(e),json!({})),move |v|{
+                        c.show_secret(c.t("Invitation code","Код приглашения"),&txt(&v,"invite"));
+                        reset_form("registration-invite");c.refresh();
+                    });
+                }>
+                    {reauth(c)}
+                    {submit(c,c.t("Generate registration code","Создать код регистрации"))}
+                </form>
+                {codes.iter().map(|code|view!{
+                    <details><summary>{format!("#{} · {} {}",code["id"],c.t("Expires","До"),timestamp(&code["expires_at"]))}</summary>
+                        {revoke(c,"revoke_registration_invite",json!({"invite_id":code["id"]}))}
+                    </details>
+                }).collect_view()}
+            </Section>
+            <Section class="stack" title=c.t("Users","Пользователи")>
+                {accounts.iter().map(|user|view!{
+                    <div class="spread">
+                        <div><b>{txt(user,"display_name")}</b>" @"{txt(user,"username")}</div>
+                        {(num(user,"id")==c.uid()).then(||view!{<Badge tone=Tone::Info>{c.t("Instance admin","Администратор сервера")}</Badge>})}
+                        <small>{timestamp(&user["created_at"])}</small>
+                    </div>
+                }).collect_view()}
+            </Section>
+        }.into_any()
+    })
+}
+
+pub fn invites(c: Ctx, workspace: V) -> AnyView {
+    let wid = num(&workspace, "id");
+    let mut roles = vec!["member", "viewer"];
+    if workspace["role"] == "owner" {
+        roles.push("admin");
+    }
+    let name = txt(&workspace, "name");
+    view!{
+        <Section class="stack">
+            <h2>{c.t("Invite to ","Пригласить в ")}{name}</h2>
+            <p>{c.t("Each code works once and expires in 48 hours. Confirm with your password to generate one.","Код действует один раз в течение 48 часов. Подтвердите действие паролем.")}</p>
+            <p>{c.t("Existing users can join from Workspace. When registration is closed, only invites from the instance admin can also create accounts.","Пользователи с аккаунтом могут присоединиться в разделе «Пространство». При закрытой регистрации создать аккаунт можно только по приглашению администратора сервера.")}</p>
+            <form id="invite" class="stack" method="post" on:submit=move |e|{
+                let f=form(e);
+                c.submit("create_invite",confirmed(&f,json!({"workspace_id":wid,"role":val(&f,"role")})),move |v|{
+                    c.show_secret(c.t("Invitation code","Код приглашения"),&txt(&v,"invite"));
+                    reset_form("invite");c.refresh();
+                });
+            }>
+                {pick("role",c.t("Invite as","Роль приглашённого"),roles.into_iter().map(|k|(k.into(),label(c,k))).collect(),"member".into())}
+                {reauth(c)}
+                {icon_submit(c,"plus",c.t("Generate invite code","Создать код приглашения"))}
+            </form>
+        </Section>
+        <Section title=c.t("Active invites","Активные приглашения")>
+            {load(c,"list_invites",json!({"workspace_id":wid}),move |v|{
+                if items(&v).is_empty(){return empty(c,c.t("No unused codes.","Нет неиспользованных кодов."));}
+                items(&v).iter().map(|inv|view!{
+                    <details><summary>{format!("#{} · {} · {} {}",inv["id"],label(c,&txt(inv,"role")),c.t("Expires","До"),timestamp(&inv["expires_at"]))}</summary>
+                        {revoke(c,"revoke_invite",json!({"workspace_id":wid,"invite_id":inv["id"]}))}
+                    </details>
+                }).collect_view().into_any()
+            })}
+        </Section>
+    }.into_any()
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch,js_namespace=window,js_name=tenThumbnail)]
+    async fn thumbnail(file: web_sys::File) -> Result<JsValue, JsValue>;
+}
+
+fn profile(c: Ctx) -> AnyView {
+    let user = c.me.with_untracked(|m| m["user"].clone());
+    let preview = RwSignal::new(None::<V>);
+    let loading = RwSignal::new(false);
+    let saved = RwSignal::new(false);
+    let display = RwSignal::new(txt(&user, "display_name"));
+    let username = txt(&user, "username");
+    let name = txt(&user, "username");
+    view!{
+        <Section class="stack">
+            <h2>{c.t("Profile","Профиль")}</h2>
+            <form id="profile" method="post" class="stack" on:input=move |_|saved.set(false) on:submit=move |e|{
+                let f=form(e);
+                if loading.get_untracked(){return;}
+                let mut fields=json!({"display_name":val(&f,"display_name")});
+                if let Some(photo)=preview.get_untracked(){fields["photo"]=photo;}
+                c.submit("update_profile",fields,move |_|{
+                    saved.set(true);
+                    preview.set(None);
+                    if let Some(input)=document().get_element_by_id("photo").and_then(|el|el.dyn_into::<web_sys::HtmlInputElement>().ok()){input.set_value("");}
+                });
+            }>
+                <div class="profile-head">
+                    {move ||match preview.get(){
+                        Some(V::String(data))=>view!{<img class="user-photo" alt="" src=format!("data:image/jpeg;base64,{data}")/>}.into_any(),
+                        Some(_)=>view!{<i class="monogram">{initials(&display.get(),&username)}</i>}.into_any(),
+                        None=>photo(c,c.uid(),initials(&display.get(),&username))
+                    }}
+                    <div><b>"@"{name}</b>
+                        <Field label=c.t("Choose photo · PNG, JPEG or WebP up to 8 MB","Фотография · PNG, JPEG или WebP до 8 МБ")>
+                            <input class="ak-input" id="photo" name="photo" type="file" accept="image/png,image/jpeg,image/webp" disabled=loading
+                                on:change=move |e|{
+                                    let el=event_target::<web_sys::HtmlInputElement>(&e);
+                                    let Some(file)=el.files().and_then(|f|f.get(0)) else{return;};
+                                    loading.set(true);
+                                    spawn_local(async move{
+                                        let result=thumbnail(file).await;
+                                        if loading.try_set(false).is_some(){return;}
+                                        match result.ok().and_then(|v|v.as_string()){
+                                            Some(data)=>preview.set(Some(data.into())),
+                                            None=>{el.set_value("");preview.set(None);c.error.set(c.t("Choose a valid PNG, JPEG or WebP up to 8 MB.","Выберите PNG, JPEG или WebP до 8 МБ.").into());}
+                                        }
+                                    });
+                                }/>
+                        </Field>
+                    </div>
+                </div>
+                {move ||(preview.with(|p|p.as_ref().is_some_and(V::is_string)) || c.me.with(|m|yes(&m["user"],"has_photo"))).then(||action(c.t("Remove photo","Удалить фото"),move ||{
+                    preview.set(Some(V::Null));saved.set(false);c.dirty.set(true);
+                    if let Some(el)=document().get_element_by_id("photo").and_then(|el|el.dyn_into::<web_sys::HtmlInputElement>().ok()){el.set_value("");}
+                }))}
+                <Field label=c.t("Display name","Отображаемое имя")><input class="ak-input" name="display_name" required value=display.get_untracked() on:input=move |e|display.set(event_target_value(&e))/></Field>
+                <div class="line">
+                    <Button kind=ButtonType::Submit disabled=Signal::derive(move ||c.busy.get()||loading.get()||c.saving.get())>{c.t("Save profile","Сохранить профиль")}</Button>
+                    <span role="status">{move ||saved.get().then_some(c.t("Profile saved","Профиль сохранён"))}</span>
+                </div>
+            </form>
+        </Section>
+    }.into_any()
+}
+
+// Coalesce rapid changes and keep writes in order even when the settings page unmounts.
+fn preference(c: Ctx, key: &str, value: V) {
+    c.pending_preferences
+        .update(|pending| pending[key] = value.clone());
+    c.me.update(|m| m["user"][key] = value);
+    if c.saving.get_untracked() {
+        return;
+    }
+    c.saving.set(true);
+    c.save_failed.set(false);
+    spawn_local(async move {
+        loop {
+            let pending = c.pending_preferences.get_untracked();
+            c.pending_preferences.set(V::Null);
+            match c.call("update_profile", pending.clone()).await {
+                Ok(v) => {
+                    if c.pending_preferences.with_untracked(V::is_null) {
+                        c.profile(v);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    c.save_failed.set(true);
+                    c.error.set(e);
+                    c.pending_preferences.update(|next| {
+                        for (k, v) in pending.as_object().unwrap() {
+                            if next.get(k).is_none() {
+                                next[k] = v.clone();
+                            }
+                        }
+                    });
+                    break;
+                }
+            }
+        }
+        c.saving.set(false);
+    });
+}
+
+fn appearance(c: Ctx) -> AnyView {
+    let user = c.me.with_untracked(|m| m["user"].clone());
+    let selected = RwSignal::new(c.theme.get_untracked());
+    let tabs = RwSignal::new(shell::tabs(&user));
+    let locale = txt(&user, "locale");
+    let density = txt(&user, "density");
+    view!{
+        <div id="preferences" class="stack" on:input=move |e|e.stop_propagation()>
+            <Section class="stack">
+                <div class="spread"><h2>{c.t("Appearance","Внешний вид")}</h2>
+                    <small role="status">{move ||if c.saving.get(){c.t("Saving…","Сохранение…")}else if c.save_failed.get(){c.t("Changes not saved","Изменения не сохранены")}else{c.t("Changes save automatically","Настройки сохраняются автоматически")}}</small>
+                </div>
+                <div class="duo" on:change=move |e|{
+                    let el=event_target::<web_sys::HtmlSelectElement>(&e);
+                    if el.name()=="density"{c.compact.set(el.value()=="compact");}
+                    preference(c,&el.name(),el.value().into());
+                }>
+                    {pick("locale",c.t("Language","Язык"),languages(),locale)}
+                    {pick("density",c.t("Density","Плотность"),pairs(&[("compact",c.t("Compact","Компактная")),("comfortable",c.t("Comfortable","Обычная"))]),density)}
+                </div>
+                <div class="spread snow-option">
+                    <Checkbox name="snow".to_string() label=c.t("Snow","Снег") checked=Signal::derive(move || c.snow.get())
+                        on_change=Callback::new(move |enabled:bool|preference(c,"snow",if enabled {"on"}else{"off"}.into()))/>
+                    {move || if c.me.with(|m| matches!(m["user"]["snow"].as_str(),Some("on"|"off"))) {
+                        action(c.t("Use seasonal dates","Включать по сезону"),move ||preference(c,"snow","auto".into()))
+                    }else{
+                        view!{<small>{c.t("Automatic · Dec 14 – Jan 14","Автоматически · 14 декабря – 14 января")}</small>}.into_any()
+                    }}
+                </div>
+            </Section>
+            <div class="appearance-grid">
+            {tab_order(c,tabs)}
+            <Section>
+                <ThemeSelector name="theme" label=c.t("Theme","Тема") selected=selected preview=ThemePreview::Swatches on_change=Callback::new(move |theme:ThemeId|{
+                    selected.set(theme);c.theme.set(theme);preference(c,"theme",theme.key().into());
+                })/>
+            </Section>
+            </div>
+        </div>
+    }.into_any()
+}
+
+fn tab_order(c: Ctx, tabs: RwSignal<shell::Tabs>) -> AnyView {
+    let drag = RwSignal::new(None::<&'static str>);
+    let over = RwSignal::new(None::<&'static str>);
+    let persist = move || {
+        let names = tabs.with_untracked(|rows| {
+            rows.iter()
+                .map(|(key, show)| {
+                    if *show {
+                        key.to_string()
+                    } else {
+                        format!("-{key}")
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        preference(c, "navigation", json!(names));
+    };
+    let reorder = move |key: &str, to: usize| {
+        tabs.update(|rows| {
+            if let Some(from) = rows.iter().position(|(k, _)| *k == key)
+                && to < rows.len()
+            {
+                let entry = rows.remove(from);
+                rows.insert(to, entry);
+            }
+        });
+        persist();
+    };
+    view!{
+        <Section class="stack">
+            <div class="spread"><h2>{c.t("Sidebar","Боковая панель")}</h2>
+                {action(c.t("Restore defaults","Сбросить"),move ||{tabs.set(shell::tabs(&V::Null));persist();})}
+            </div>
+            <p>{c.t("Drag tabs or use the arrows to reorder them. Uncheck a tab to hide it.","Перетаскивайте разделы или используйте стрелки. Снимите отметку, чтобы скрыть раздел.")}</p>
+            <div class="tab-order">
+                <For each=move ||{tabs.get().into_iter().map(|(k,_)|k).collect::<Vec<_>>()} key=|k|*k children=move |key|{
+                    let index=move ||tabs.with_untracked(|rows|rows.iter().position(|(k,_)|*k==key).unwrap_or_default());
+                    let name=label(c,key);
+                    let up=format!("{} · {}",name,c.t("Move up","Выше"));
+                    let down=format!("{} · {}",name,c.t("Move down","Ниже"));
+                    view!{
+                        <div class="tab-option" data-tab=key draggable="true" class:over=move ||over.get()==Some(key)
+                            on:dragstart=move |e|{
+                                if let Some(data)=e.data_transfer(){let _=data.set_data("text/plain",key);}
+                                drag.set(Some(key));
+                            }
+                            on:dragover=move |e|if drag.get_untracked().is_some(){e.prevent_default();over.set(Some(key));}
+                            on:drop=move |e|{
+                                e.prevent_default();
+                                if let Some(src)=drag.get_untracked(){reorder(src,index());}
+                                drag.set(None);over.set(None);
+                            }
+                            on:dragend=move |_|{drag.set(None);over.set(None);}
+                        >
+                            <span class="grip" aria-hidden="true">"⠿"</span>
+                            <Checkbox label=name checked=Signal::derive(move ||tabs.with(|rows|rows.iter().any(|(k,v)|*k==key && *v)))
+                                on_change=Callback::new(move |show|{let i=index();tabs.update(|rows|rows[i].1=show);persist();})/>
+                            <button type="button" title=up.clone() aria-label=up disabled=move ||{tabs.track();index()==0} on:click=move |_|reorder(key,index().saturating_sub(1))>"↑"</button>
+                            <button type="button" title=down.clone() aria-label=down disabled=move ||{index()+1==tabs.with(Vec::len)} on:click=move |_|reorder(key,index()+1)>"↓"</button>
+                        </div>
+                    }
+                }/>
+            </div>
+        </Section>
+    }.into_any()
 }

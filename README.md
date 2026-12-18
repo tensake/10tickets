@@ -1,20 +1,20 @@
 # 10Tickets
 
-**Inbox → ticket → claim → handoff.** Keep one shared record of what a team
+**Idea → ticket → claim → handoff.** Keep one shared record of what a team
 and its external agents agreed to do, without giving the tracker the
 ability to run anything.
 
 [Get started](#get-started) · [MCP setup](docs/mcp.md) · [Operations](docs/operations.md) · [Benchmarks](docs/benchmark.md) · [Releases](docs/release.md)
 
 For example, Alex is handling sessions. Your team still needs GitHub sign-in
-and password recovery, and wants to save 2FA for later. Paste that conversation
-once, link Alex’s existing ticket, create two ready tickets and one idea. Two
-agents can race to claim a task; only one gets the lease. Both teammates see
-the result live.
+and password recovery, and wants to save 2FA for later. Create two ready tickets,
+link them to Alex’s existing ticket and save 2FA in the workspace’s Ideas.
+If two agents race to claim a task, only one gets the lease. Both teammates
+see the result live.
 
 | At your desk | In your harness |
 | --- | --- |
-| Capture the original text in any language. | Read project instructions and recent changes over MCP. |
+| Share ideas with your workspace in any language. | Read project instructions and recent changes over MCP. |
 | Work from the list, board or a ticket link. | Claim available work, renew a lease or report a blocker. |
 | Follow threaded comments, mentions and live updates. | Link commits, record evidence and save a handoff. |
 | Inspect history and restore earlier versions. | Resume from a cursor without creating duplicate tickets. |
@@ -72,10 +72,28 @@ cat data/setup.key
    workspace name and first project name. Keep **TEN** or choose another key.
    Select **Create workspace**. Store the one-time recovery code offline.
    The automatically generated setup key is removed after bootstrap.
-3. Open **Instructions & invites** to add instructions and create a private invite.
-   Open **Inbox** to capture the original message, or **Create** for a ticket.
-   Use **Ctrl/Cmd+K** to search. Open your profile to change language or theme
-   and create a personal token if you use an external harness.
+3. Select your name at the bottom of the sidebar to open **Profile**.
+   **Appearance** saves your theme, language (English, Russian or Japanese),
+   density, snow preference and sidebar layout automatically. Snow appears
+   December 14 through January 14 by default. Toggle **Snow** for a year-round
+   choice or select **Use seasonal dates** to reset it. **Authentication** manages
+   sessions, two-factor sign-in and personal tokens.
+4. Public registration starts disabled. The first account can change it or
+   issue one-use registration codes in **Settings → Users**. New accounts
+   can create their own workspace. For access to a shared workspace use
+   **Settings → Invites**. See [account access](docs/accounts.md).
+5. Open **Workspace** to create a project, invite a member or join a team.
+   Use **Settings** beside a project to add its instructions.
+   Switch between **Board** and **List** on **Tickets**. The browser remembers
+   the view for each account. Select **All projects** in the project picker
+   for a combined view of the projects you can access in this workspace.
+6. **Home → My tickets** includes work you created, claimed or were assigned.
+   Completed tickets stay available under **Tickets**.
+   Use **Create** for a ticket. **Ideas → New idea** shares a suggestion with
+   everyone in this workspace, even people without access to a private project.
+7. Open the bell for mentions, replies and reactions across your projects.
+   **Mark all as read** clears these alerts for your account.
+   Use **Ctrl/Cmd+K** to search. The 10Tickets logo returns you to Home.
 
 Use Ctrl+C to stop the server. Start it again from the same directory to
 continue. For a native installation elsewhere, copy the binary and **matching**
@@ -84,15 +102,26 @@ The app can then run offline. No source tree or toolchain is needed at runtime.
 
 ## Or use Docker Compose
 
+Copy [compose.yaml](compose.yaml) to the machine that will run 10Tickets.
+The example pulls the release image from GitHub Container Registry for Linux
+AMD64 or ARM64. Sign Docker in to `ghcr.io` with a GitHub personal access token
+(classic) with `read:packages` and access to this repository's package.
+
 ```sh
-docker compose up --build -d
+docker login ghcr.io -u YOUR_GITHUB_USERNAME
+docker compose up -d
 docker compose exec tickets cat /data/setup.key
 ```
 
-Use the same URL and first-owner steps. The example binds only to loopback
-and uses a separate named volume. This is **not** the native installation's
-database. Use `docker compose stop` to stop, or `docker compose start` to
-resume it. Do not delete the volume when upgrading.
+Open `http://127.0.0.1:7310` and follow the first-owner steps above. Compose
+binds to loopback and stores the database and attachments in the
+`tickets-data` volume. Keep that volume when upgrading, and set `TEN_IMAGE`
+to the versioned image you want to run. To build from a checkout instead:
+
+```sh
+docker build -t tentickets:local .
+TEN_IMAGE=tentickets:local docker compose up -d
+```
 
 ## Verify and operate
 

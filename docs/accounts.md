@@ -33,8 +33,43 @@ HttpOnly, SameSite=Strict, a 14-day expiry, and Secure for HTTPS origins.
    and **otp** if two-factor authentication is on. A used OTP cannot be
    reused: wait for the next 30-second interval. No bearer may manage login
    credentials, issue invitations, or change workspace/project access.
-   `update_profile` can change `display_name`, `locale` (en or ru),
-   `density` (compact or comfortable), `theme` and short text `avatar`.
+5. `update_profile` can change `display_name`, `locale` (en, ru or ja),
+   `density` (compact or comfortable), `theme`, short text `avatar`,
+   `snow` (auto, on or off), `navigation` and `photo`. In auto mode, snow appears
+   December 14 through January 14 inclusive, using the browser's local date.
+   Reduced motion keeps only the snow along the edges of cards and panels.
+   The browser generates initials from the display name when
+   there is no photo. Navigation is an ordered list of tab IDs.
+   Prefix hidden tabs with a minus sign, for example `["tickets","home","-discussion"]`.
+   Missing tabs follow in default order. Hiding a tab leaves its permissions unchanged.
+   The sidebar collapse state and Board/List view are local to this browser and account.
+6. In **Settings → Profile**, choose a PNG, JPEG or WebP file up to 8 MiB.
+   The browser crops the center and sends a square thumbnail. The API accepts
+   a base64 JPEG up to 192 × 192 pixels in `photo`, or `null` to remove it.
+   The server re-encodes the image. Signed-in members of shared workspaces
+   can use `list_avatars {}` for image versions and `GET /api/v1/avatar/{user}`
+   for the thumbnail. The original file stays on your device.
+
+## Instance registration
+
+The bootstrap account manages the instance in **Settings → Users**. Upgrading
+an existing installation assigns this role to the earliest account by ID.
+The role grants no additional access to workspace content.
+
+- Public registration starts disabled. The anonymous `me` response includes
+  `registration_open`. The signed-in response includes `user.instance_admin`.
+- The instance admin can call `list_users {cursor?}` for account names, creation
+  times, the public registration setting and active registration code IDs.
+  Protected operations include `set_registration {registration_open}`,
+  `create_registration_invite {}` and `revoke_registration_invite {invite_id}`.
+- Use **Generate registration code** to invite someone to create an account.
+  Share the code or link privately. The code expires after 48 hours and can
+  be redeemed once. The server stores only its digest. Turning off public
+  registration leaves outstanding codes valid until they expire or are revoked.
+- On the sign-in page choose **Use invitation code** or **Create account**.
+  `register {username,password,invite?}` requires a registration code unless
+  public registration is enabled. It creates an account without memberships.
+  Users can immediately create a workspace or join one using a workspace invite.
 
 ## Two-factor authentication and recovery
 
@@ -57,8 +92,17 @@ HttpOnly, SameSite=Strict, a 14-day expiry, and Secure for HTTPS origins.
 
 ## Workspace/project access
 
+A workspace groups projects under one membership list. Any signed-in user
+can open **Workspace → Create or join workspace** and create their own workspace
+or paste a workspace invitation. Owners, admins and members can create
+projects there. Viewers have read access. Private projects require an explicit
+grant for regular members and viewers. Switch workspace and project using
+the selectors above the sidebar navigation.
+
 - `list_workspaces {}`, `list_projects {workspace_id?}` and
-  `list_members {workspace_id}` return `items` and `next_cursor`. Pass the
+  `list_members {workspace_id}` return `items` and `next_cursor`. Workspace
+  admins and owners can pass a `project_id` in the same workspace to
+  include each member's effective `project_access` flag. Pass the
   cursor as `cursor` to continue. `limit` is 1–100. `create_workspace {name}`
   creates a workspace and assigns the creator owner. A workspace can have
   multiple owners. Its last owner cannot be removed or demoted.
@@ -67,7 +111,9 @@ HttpOnly, SameSite=Strict, a 14-day expiry, and Secure for HTTPS origins.
   can invite members or viewers. Share the invite privately with the intended
   person. The UI's link puts the code in a URL fragment, not a server query.
   New users call `accept_invite {invite,username,password}` and receive their
-  own recovery code. Existing users can call `join_workspace {invite}`.
+  own recovery code. With public registration disabled, only a workspace
+  invite issued by the instance admin can also create an account. Existing
+  users can call `join_workspace {invite}` regardless of registration policy.
   `list_invites {workspace_id}` shows IDs without returning secret codes;
   protected `revoke_invite {workspace_id,invite_id}` invalidates a pending invite.
 - Protected: `set_role {workspace_id,user_id,role}`,

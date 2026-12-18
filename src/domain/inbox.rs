@@ -8,6 +8,9 @@ impl Context<'_, '_> {
         let at = now();
         let item:i64=self.tx.query_row("INSERT INTO inbox(project_id,title,text,actor,created_at,updated_at) VALUES(?,?,?,?,?,?) RETURNING id",
             params![self.project,opt_text(v,"title",512)?,nonempty(v,"text",65536)?,who(self.actor).to_string(),at,at],|r|r.get(0))?;
+        self.tx.execute("INSERT INTO notifications(project_id,recipient_id,user_id,username,token_id,badge,entity,entity_id,kind,created_at)
+            SELECT ?1,user_id,?2,?3,?4,?5,'inbox',?6,'inbox',?7 FROM project_visibility WHERE project_id=?1 AND user_id!=?2",
+            params![self.project,self.actor.user_id,self.actor.username,self.actor.token_id,self.actor.badge,item,at])?;
         self.event("inbox", item, "create_inbox_item", &json!({"revision":1}))?;
         self.inbox(item)
     }
@@ -135,8 +138,28 @@ impl Context<'_, '_> {
             self.require_ticket(tid)?;
             linked.insert(tid);
         }
-        if linked.is_empty() {
-            return Err(Error::bad("Link at least one ticket to the source"));
+        let ideas = strings(v, "ideas", 32, 512)?;
+        if !ideas.is_empty() {
+            let w = self.tx.query_row(
+                "SELECT workspace_id FROM projects WHERE id=?",
+                [self.project],
+                |r| r.get(0),
+            )?;
+            for title in ideas {
+                workspace::insert(
+                    self.tx,
+                    self.actor,
+                    w,
+                    title
+                        .as_str()
+                        .ok_or_else(|| Error::bad("Expected idea title"))?,
+                    "",
+                )?;
+            }
+        } else if linked.is_empty() {
+            return Err(Error::bad(
+                "Link at least one ticket or add a workspace idea",
+            ));
         }
         let resolve = |x: &Value| {
             x.as_i64()

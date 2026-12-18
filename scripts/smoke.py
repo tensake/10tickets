@@ -26,7 +26,7 @@ def check(root):
         assert key.stat().st_mode & 0o777 == 0o600
         owner = Client(port)
         assert owner.call("me")["bootstrap"] is True
-        for path in ("/", "/mark.svg", "/start.js", "/tickets.js", "/tickets_bg.wasm",
+        for path in ("/", "/mark.svg", "/start.js", "/snow.js", "/tickets.js", "/tickets_bg.wasm",
                      "/aikyatchi.css", "/aikyatchi.js", "/app.css"):
             asset = owner.get(path)
             assert asset and (not path.endswith(".wasm") or asset.startswith(b"\0asm"))

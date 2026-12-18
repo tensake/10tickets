@@ -8,6 +8,8 @@ impl Request<'_, '_> {
         }
         let q = string(self.args, "query", 240, true)?.trim();
         let kind = string(self.args, "kind", 24, false)?;
+        let exclude_inbox = boolean(self.args, "exclude_inbox", false)?;
+        let exclude_docs = boolean(self.args, "exclude_docs_and_discussions", false)?;
         if !matches!(
             kind,
             "" | "ticket" | "inbox" | "document" | "comment" | "discussion"
@@ -62,13 +64,14 @@ impl Request<'_, '_> {
         let sql=format!("SELECT s.id,s.kind,s.entity_id,s.project_id,substr(s.title,1,240),{snippet},
                 c.ticket_id,c.discussion_id FROM search_content s {join}
             LEFT JOIN comments c ON s.kind='comment' AND c.id=s.entity_id
-            WHERE {filter} AND {visibility} AND (?4='' OR s.kind=?4)
+            WHERE {filter} AND {visibility} AND (?4='' OR s.kind=?4) AND (NOT ?7 OR s.kind!='inbox')
+                AND (NOT ?8 OR (s.kind NOT IN ('document','discussion') AND c.discussion_id IS NULL))
                 AND {order}<?5 AND (s.kind!='comment'
                     OR EXISTS(SELECT 1 FROM tickets t WHERE t.id=c.ticket_id AND t.archived=0)
                     OR EXISTS(SELECT 1 FROM discussions d WHERE d.id=c.discussion_id AND d.archived=0))
             ORDER BY {order} DESC LIMIT ?6");
         let mut stmt = self.tx.prepare_cached(&sql)?;
-        let items=stmt.query_map(params![query,self.actor.user_id,project,kind,cursor,limit+1],|r|Ok(json!({
+        let items=stmt.query_map(params![query,self.actor.user_id,project,kind,cursor,limit+1,exclude_inbox,exclude_docs],|r|Ok(json!({
             "_cursor":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"id":r.get::<_,i64>(2)?,
             "project_id":r.get::<_,i64>(3)?,"title":r.get::<_,String>(4)?,"snippet":r.get::<_,String>(5)?,
             "ticket_id":r.get::<_,Option<i64>>(6)?,"discussion_id":r.get::<_,Option<i64>>(7)?

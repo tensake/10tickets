@@ -10,7 +10,7 @@ const SUMMARY:&str = "SELECT t.id,t.project_id,t.key,t.title,t.status,s.category
  WHERE l.ticket_id=t.id AND l.kind='blocked_by' AND bs.category NOT IN ('done','cancelled')) AS has_blockers
  FROM tickets t JOIN ticket_states s ON s.project_id=t.project_id AND s.name=t.status
  LEFT JOIN claims c ON c.entity='ticket' AND c.entity_id=t.id
- WHERE t.project_id=?";
+";
 
 fn summary(r: &rusqlite::Row<'_>, at: i64) -> rusqlite::Result<Value> {
     let i = |n: usize| r.get::<_, i64>(n);
@@ -43,90 +43,117 @@ fn summary(r: &rusqlite::Row<'_>, at: i64) -> rusqlite::Result<Value> {
     }))
 }
 
-impl Context<'_, '_> {
-    pub(super) fn list_tickets(&self, v: &Value, ready: bool) -> Result<Value> {
-        let (limit, offset) = page(v)?;
-        let at = now();
-        let mut sql = String::from(SUMMARY);
-        let mut values: Vec<Param> = vec![self.project.into()];
-        sql.push_str(" AND t.archived=?");
-        values.push((flag(v, "archived")? as i64).into());
-        for (key, col) in [
-            ("status", "t.status"),
-            ("type", "t.type"),
-            ("category", "s.category"),
-        ] {
-            if v.get(key).is_some() {
-                sql.push_str(&format!(" AND {col}=?"));
-                values.push(text(v, key, 100)?.to_owned().into());
-            }
+// json_each accepts either one numeric project ID or a server-resolved array.
+pub(super) fn list(
+    tx: &Tx<'_>,
+    actor: &Actor,
+    projects: &str,
+    v: &Value,
+    ready: bool,
+) -> Result<Value> {
+    let (limit, offset) = page(v)?;
+    let at = now();
+    let mut sql = String::from(SUMMARY);
+    let mut values: Vec<Param> = vec![projects.to_owned().into()];
+    sql.push_str(" WHERE t.project_id IN (SELECT value FROM json_each(?)) AND t.archived=?");
+    values.push((flag(v, "archived")? as i64).into());
+    for (key, col) in [
+        ("status", "t.status"),
+        ("type", "t.type"),
+        ("category", "s.category"),
+    ] {
+        if v.get(key).is_some() {
+            sql.push_str(&format!(" AND {col}=?"));
+            values.push(text(v, key, 100)?.to_owned().into());
         }
-        for key in ["priority", "assignee_id", "milestone_id", "parent_id"] {
-            if v.get(key).is_some() {
-                sql.push_str(&format!(" AND t.{key} IS ?"));
-                values.push(if v[key].is_null() {
-                    Param::Null
-                } else {
-                    required_int(v, key)?.into()
-                });
-            }
+    }
+    for key in ["priority", "assignee_id", "milestone_id", "parent_id"] {
+        if v.get(key).is_some() {
+            sql.push_str(&format!(" AND t.{key} IS ?"));
+            values.push(if v[key].is_null() {
+                Param::Null
+            } else {
+                required_int(v, key)?.into()
+            });
         }
-        // Skills are ordinary project labels rather than a second taxonomy.
-        for key in ["label", "skill"] {
-            if v.get(key).is_some() {
-                sql.push_str(" AND EXISTS(SELECT 1 FROM json_each(t.labels) WHERE value=?)");
-                values.push(nonempty(v, key, 80)?.to_owned().into());
-            }
+    }
+    if flag(v, "exclude_done")? {
+        sql.push_str(" AND s.category!='done'");
+    }
+    if flag(v, "mine")? {
+        // Revision one records the original creator even after edits or imports.
+        sql.push_str(" AND (t.assignee_id=? OR (c.expires_at>? AND json_extract(c.actor,'$.user_id')=?)
+                OR EXISTS (SELECT 1 FROM ticket_revisions r WHERE r.ticket_id=t.id AND r.revision=1 AND json_extract(r.actor,'$.user_id')=?))");
+        let uid = actor.user_id;
+        values.extend([uid.into(), at.into(), uid.into(), uid.into()]);
+    }
+    if flag(v, "claimed")? {
+        sql.push_str(" AND c.expires_at>?");
+        values.push(at.into());
+    }
+    if flag(v, "current")? {
+        sql.push_str(" AND s.category NOT IN ('done','cancelled') AND t.type!='Idea'");
+    }
+    // Skills are ordinary project labels rather than a second taxonomy.
+    for key in ["label", "skill"] {
+        if v.get(key).is_some() {
+            sql.push_str(" AND EXISTS(SELECT 1 FROM json_each(t.labels) WHERE value=?)");
+            values.push(nonempty(v, key, 80)?.to_owned().into());
         }
-        if v.get("max_minutes").is_some() {
-            let max = required_int(v, "max_minutes")?;
-            if max < 0 {
-                return Err(Error::bad("Invalid max_minutes"));
-            }
-            sql.push_str(" AND t.estimate<=?");
-            values.push(max.into());
+    }
+    if v.get("max_minutes").is_some() {
+        let max = required_int(v, "max_minutes")?;
+        if max < 0 {
+            return Err(Error::bad("Invalid max_minutes"));
         }
-        if v.get("blocked").is_some() {
-            sql.push_str(" AND (has_blockers OR s.category='blocked')=?");
-            values.push((flag(v, "blocked")? as i64).into());
-        }
-        if let Some(q) = v.get("q") {
-            let q = q
-                .as_str()
-                .filter(|q| q.len() <= 512)
-                .ok_or_else(|| Error::bad("Invalid query"))?;
-            sql.push_str(" AND instr(lower(t.title || char(10) || t.key || char(10) || t.description),lower(?))>0");
-            values.push(q.to_owned().into());
-        }
-        if ready || v.get("available").is_some() {
-            sql.push_str(" AND (t.archived=0 AND s.category='ready' AND NOT has_blockers AND COALESCE(c.expires_at,0)<=?)=?");
-            values.push(at.into());
-            values.push(((ready || flag(v, "available")?) as i64).into());
-        }
-        if ready && !strings(v, "files", 64, 512)?.is_empty() {
-            sql.push_str(" AND NOT EXISTS(SELECT 1 FROM claims fc JOIN json_each(fc.files) fs JOIN json_each(?) input ON fs.value=input.value WHERE fc.project_id=t.project_id AND fc.expires_at>?)");
-            values.push(v["files"].to_string().into());
-            values.push(at.into());
-        }
-        sql.push_str(" ORDER BY ");
-        sql.push_str(match if ready{"priority"}else{opt_text(v,"sort",32)?}{
+        sql.push_str(" AND t.estimate<=?");
+        values.push(max.into());
+    }
+    if v.get("blocked").is_some() {
+        sql.push_str(" AND (has_blockers OR s.category='blocked')=?");
+        values.push((flag(v, "blocked")? as i64).into());
+    }
+    if let Some(q) = v.get("q") {
+        let q = q
+            .as_str()
+            .filter(|q| q.len() <= 512)
+            .ok_or_else(|| Error::bad("Invalid query"))?;
+        sql.push_str(" AND instr(lower(t.title || char(10) || t.key || char(10) || t.description),lower(?))>0");
+        values.push(q.to_owned().into());
+    }
+    if ready || v.get("available").is_some() {
+        sql.push_str(" AND (t.archived=0 AND s.category='ready' AND NOT has_blockers AND COALESCE(c.expires_at,0)<=?)=?");
+        values.push(at.into());
+        values.push(((ready || flag(v, "available")?) as i64).into());
+    }
+    if ready && !strings(v, "files", 64, 512)?.is_empty() {
+        sql.push_str(" AND NOT EXISTS(SELECT 1 FROM claims fc JOIN json_each(fc.files) fs JOIN json_each(?) input ON fs.value=input.value WHERE fc.project_id=t.project_id AND fc.expires_at>?)");
+        values.push(v["files"].to_string().into());
+        values.push(at.into());
+    }
+    sql.push_str(" ORDER BY ");
+    sql.push_str(match if ready{"priority"}else{opt_text(v,"sort",32)?}{
             ""|"newest"=>"t.id DESC","oldest"=>"t.id",
             "priority"=>"t.priority DESC,t.milestone_id IS NULL,COALESCE((SELECT due_at FROM milestones m WHERE m.id=t.milestone_id),9223372036854775807),t.milestone_id,(SELECT COUNT(*) FROM ticket_links l WHERE l.other_id=t.id AND l.kind='blocked_by') DESC,t.id",
             "title"=>"t.title COLLATE NOCASE,t.id","updated"=>"t.updated_at DESC,t.id DESC",
             _=>return Err(Error::bad("Unsupported sort field"))
         });
-        sql.push_str(" LIMIT ? OFFSET ?");
-        values.push((limit + 1).into());
-        values.push(offset.into());
-        let mut stmt = self.tx.prepare_cached(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(&values), |r| summary(r, at))?;
-        paged(rows.map(|r| r.map_err(Error::from)), limit, offset)
-    }
+    sql.push_str(" LIMIT ? OFFSET ?");
+    values.push((limit + 1).into());
+    values.push(offset.into());
+    let mut stmt = tx.prepare_cached(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(&values), |r| summary(r, at))?;
+    paged(rows.map(|r| r.map_err(Error::from)), limit, offset)
+}
 
+impl Context<'_, '_> {
+    pub(super) fn list_tickets(&self, v: &Value, ready: bool) -> Result<Value> {
+        list(self.tx, self.actor, &self.project.to_string(), v, ready)
+    }
     pub(super) fn summary(&self, id: i64) -> Result<Value> {
         let at = now();
         self.tx
-            .prepare_cached(&format!("{SUMMARY} AND t.id=?"))?
+            .prepare_cached(&format!("{SUMMARY} WHERE t.project_id=? AND t.id=?"))?
             .query_row([self.project, id], |r| summary(r, at))
             .optional()?
             .ok_or_else(missing)

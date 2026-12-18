@@ -8,6 +8,7 @@ mod leases;
 mod reports;
 mod tickets;
 mod workflow;
+mod workspace;
 
 pub const SCHEMA: &str = include_str!("../../migrations/002_domain.sql");
 pub use workflow::seed;
@@ -15,9 +16,20 @@ type Tx<'a> = Transaction<'a>;
 
 pub fn run(tx: &Tx<'_>, a: &Actor, op: &str, args: &Value) -> Option<Result<Value>> {
     let scope = match op {
-        "get_project_context" | "list_tickets" | "find_available_work" | "list_inbox" => {
-            ("project", false)
-        }
+        "get_workspace_dashboard"
+        | "get_workspace_states"
+        | "list_workspace_tickets"
+        | "list_workspace_inbox"
+        | "list_workspace_documents"
+        | "list_workspace_discussions"
+        | "list_ideas"
+        | "create_idea"
+        | "update_idea" => return Some(workspace::run(tx, a, op, args)),
+        "get_dashboard"
+        | "get_project_context"
+        | "list_tickets"
+        | "find_available_work"
+        | "list_inbox" => ("project", false),
         "get_ticket" | "get_handoff" | "list_ticket_history" | "list_ticket_reports" => {
             ("ticket", false)
         }
@@ -76,6 +88,7 @@ fn dispatch(
         admin: matches!(role.as_str(), "admin" | "owner"),
     };
     match op {
+        "get_dashboard" => workflow::dashboard(tx, &project.to_string(), v),
         "get_project_context" => c.project_context(v),
         "list_tickets" | "find_available_work" => c.list_tickets(v, op == "find_available_work"),
         "get_ticket" => {

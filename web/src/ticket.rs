@@ -1,10 +1,9 @@
 use super::*;
-pub fn lease(c: Ctx, kind: &str, id: i64) -> Option<String> {
-    c.claims
-        .with_untracked(|m| m.get(&format!("{kind}/{id}")).cloned())
-}
+pub use claims::lease;
 pub fn request(c: Ctx, id: i64, rev: i64, mut body: V) -> V {
-    body["project_id"] = c.pid().into();
+    if c.pid() > 0 {
+        body["project_id"] = c.pid().into();
+    }
     body["ticket_id"] = id.into();
     body["expected_revision"] = rev.into();
     if let Some(token) = lease(c, "ticket", id) {
@@ -20,45 +19,30 @@ pub fn lease_buttons(c: Ctx, t: &V, kind: &'static str) -> AnyView {
     let id = num(t, "id");
     let inbox = kind == "inbox";
     let active = t["claim"].is_object() && !yes(&t["claim"], "stale");
-    if !active
-        || num(&t["claim"]["actor"], "user_id") != c.uid()
-        || t["claim"]["actor"]["badge"].is_string()
-    {
-        c.claims.update(|claims| {
-            claims.remove(&format!("{kind}/{id}"));
-        });
+    let ours = claims::owns(c, kind, t);
+    if !ours {
+        claims::forget(c, kind, id);
     }
-    let ours = active && lease(c, kind, id).is_some();
     let cmd = move |op: &'static str, takeover: bool| {
         let mut body = json!({"project_id":c.pid(),"takeover":takeover});
         body[format!("{kind}_id")] = id.into();
         if ours {
             body["claim_id"] = json!(lease(c, kind, id));
         }
-        c.submit(op, body, move |v| {
-            c.claims.update(|m| {
-                let key = format!("{kind}/{id}");
-                if let Some(token) = v["claim_id"].as_str() {
-                    m.insert(key, token.into());
-                } else {
-                    m.remove(&key);
-                }
-            });
-            c.refresh();
-        });
+        c.change(op, body);
     };
     view!{<div class="line">
         {board::claim(c,t)}
         {active.then(||view!{<small>{c.t("Expires ","До ")}{timestamp(&t["claim"]["expires_at"])}</small>})}
         {if ours{
             view!{
-                {(!inbox).then(||action(c.t("Renew","Продлить"),move ||cmd("renew_claim",false)))}
-                {action(c.t("Release","Освободить"),move ||cmd(if inbox{"release_inbox_item"}else{"release_ticket"},false))}
+                {(!inbox).then(||icon_action("history",c.t("Renew","Продлить"),move ||cmd("renew_claim",false)))}
+                {icon_action("release",c.t("Release","Освободить"),move ||cmd(if inbox{"release_inbox_item"}else{"release_ticket"},false))}
             }.into_any()
         }else if active && c.admin(){
-            action(c.t("Take over","Перехватить"),move ||if window().confirm_with_message(c.t("Replace the existing claim?","Заменить действующую бронь?")).unwrap_or(false){cmd(if inbox{"claim_inbox_item"}else{"claim_ticket"},true)})
+            icon_action("claimed",c.t("Take over","Перехватить"),move ||if window().confirm_with_message(c.t("Replace the existing claim?","Заменить действующую бронь?")).unwrap_or(false){cmd(if inbox{"claim_inbox_item"}else{"claim_ticket"},true)})
         }else if !active && (inbox || (t["availability_reason"]!="blocked" && matches!(t["category"].as_str(),Some("ready"|"active"|"review")))){
-            action(c.t("Claim","Взять в работу"),move ||cmd(if inbox{"claim_inbox_item"}else{"claim_ticket"},false))
+            icon_action("claimed",c.t("Claim","Взять в работу"),move ||cmd(if inbox{"claim_inbox_item"}else{"claim_ticket"},false))
         }else{().into_any()}}
     </div>}.into_any()
 }
@@ -83,7 +67,30 @@ pub fn due(f: &FormData) -> Option<i64> {
         None
     }
 }
-pub fn editor(c: Ctx, t: V) -> AnyView {
+// The perforation and printed stub echo the sign-in ticket. The real
+// project key or ticket number stays selectable on every screen size.
+fn stub(key: String) -> AnyView {
+    view! {<div class="ticket-stub">
+        <span class="stock-mark" aria-hidden="true">"10"<i>"/ T"</i></span>
+        <code>{key}</code>
+        <span class="barcode" aria-hidden="true"></span>
+    </div>}
+    .into_any()
+}
+
+pub fn new_ticket(c: Ctx) -> AnyView {
+    view! {<div class="ticket-page create-ticket">
+        <div class="ticket-actions">{back(c)}</div>
+        <article class="panel ticket-summary">
+            {stub(c.project_name(c.pid()))}
+            <h2 class="ticket-title">{c.t("New ticket","Новая задача")}</h2>
+            {editor(c,V::Null,RwSignal::new(true))}
+        </article>
+    </div>}
+    .into_any()
+}
+
+fn editor(c: Ctx, t: V, editing: RwSignal<bool>) -> AnyView {
     let pid = c.pid();
     load(
         c,
@@ -95,15 +102,21 @@ pub fn editor(c: Ctx, t: V) -> AnyView {
                 c,
                 "list_members",
                 json!({"workspace_id":c.work.get_untracked()}),
-                move |members| edit_form(c, &data, &ctx, &members),
+                move |members| edit_form(c, &data, &ctx, &members, editing),
             )
         },
     )
 }
-fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
+fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> AnyView {
     let id = num(t, "id");
     let rev = num(t, "revision");
     let new = id == 0;
+    // Keep old Idea tickets editable without offering a second place to
+    // create proposals with different visibility.
+    let mut types = board::choices(c, ctx, "types");
+    if t["type"] != "Idea" {
+        types.retain(|(key, _)| key != "Idea");
+    }
     let mut statuses = board::choices(c, ctx, "states");
     let mut status = txt(t, "status");
     if new {
@@ -131,6 +144,29 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
             .iter()
             .map(|m| (txt(m, "id"), txt(m, "name"))),
     );
+    if !new {
+        request_animation_frame(|| {
+            if let Some(input) = document()
+                .get_element_by_id("ticket-title-input")
+                .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+            {
+                let _ = input.focus();
+                let end = input.value().encode_utf16().count() as u32;
+                let _ = input.set_selection_range(end, end);
+            }
+        });
+        // Preserve existing selections even if they are beyond the first page.
+        for (choices, key) in [
+            (&mut users, "assignee_id"),
+            (&mut milestones, "milestone_id"),
+        ] {
+            let value = txt(t, key);
+            if !choices.iter().any(|(id, _)| id == &value) {
+                choices.push((value.clone(), format!("#{value}")));
+            }
+        }
+    }
+    let title = txt(t, "title");
     let original = t.clone();
     let description = RwSignal::new(txt(t, "description"));
     let criteria = rows(t, "criteria");
@@ -154,9 +190,14 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
                     c.filter.update(|f|f["new"]=V::Null);
                     c.go(&format!("ticket/{}",ticket["id"]));
                 });
-            }else{change(c,"update_ticket",id,rev,v);}
+            }else{
+                c.submit("update_ticket",request(c,id,rev,v),move |_|{
+                    editing.try_set(false);
+                    c.refresh();
+                });
+            }
         }>
-            {input("title",c.t("Title","Название"),txt(t,"title"),true)}
+            <Field label=c.t("Title","Название")><input id="ticket-title-input" name="title" class="ak-input" required value=title/></Field>
             <Field label=c.t("Description · Markdown","Описание · Markdown")>
                 <textarea name="description" class="ak-input" rows="6" prop:value=move ||description.get() on:input=move |e|description.set(event_target_value(&e))></textarea>
             </Field>
@@ -165,7 +206,7 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
                 {new.then(||library::saved(c,Some(description)))}
             </div>
             <div class="duo">
-                {pick("type",c.t("Type","Тип"),board::choices(c,ctx,"types"),if new{"Task".into()}else{txt(t,"type")})}
+                {pick("type",c.t("Type","Тип"),types,if new{"Task".into()}else{txt(t,"type")})}
                 {pick("status",c.t("Status","Статус"),statuses,status)}
                 {pick("priority",c.t("Priority","Приоритет"),board::priorities(c),if new{"2".into()}else{txt(t,"priority")})}
                 {pick("assignee_id",c.t("Assignee","Исполнитель"),users,txt(t,"assignee_id"))}
@@ -174,9 +215,9 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
                 <summary>{c.t("Acceptance criteria","Критерии приёмки")}</summary>
                 {criteria.iter().enumerate().map(|(i,crit)|view!{
                     <div class="criterion">
-                        <label><input type="checkbox" name=format!("met-{i}") checked=yes(crit,"met")/>{txt(crit,"text")}</label>
+                        <Checkbox name=format!("met-{i}").to_string() checked=yes(crit,"met") label=txt(crit,"text")/>
                         <input class="ak-input" name=format!("proof-{i}") placeholder=c.t("Evidence","Подтверждение") aria-label=c.t("Evidence","Подтверждение") value=txt(crit,"evidence")/>
-                        <label><input type="checkbox" name=format!("remove-{i}")/>{c.t("Remove","Удалить")}</label>
+                        <Checkbox name=format!("remove-{i}").to_string() label=c.t("Remove","Удалить")/>
                     </div>
                 }).collect_view()}
                 {area("criteria",c.t("New criteria, one per line","Новые критерии по одному на строку"),"",3,false)}
@@ -193,23 +234,108 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V) -> AnyView {
                     {area("links",c.t("Links, one per line","Ссылки по одной на строку"),strings(t,"links","\n"),3,false)}
                 </div>
             </details>
-            <div class="line">{submit(c,if new{c.t("Create ticket","Создать задачу")}else{c.t("Save ticket","Сохранить задачу")})}
-                <a href=c.href("board")>{c.t("Back to board","К доске")}</a>
+            <div class="line">{icon_submit(c,if new{"plus"}else{"check"},if new{c.t("Create ticket","Создать задачу")}else{c.t("Confirm","Подтвердить")})}
+                {if new{back(c)}else{icon_action("close",c.t("Cancel","Отмена"),move ||{
+                    editing.set(false);
+                    cancel_edit(c,"edit-ticket-button");
+                })}}
             </div>
         </form>
     }.into_any()
 }
 fn back(c: Ctx) -> AnyView {
-    let page = c
-        .list_return
-        .with_untracked(|r| r.as_ref().map(|(route, _, _)| route.page.clone()));
+    let page = c.list_return.with_untracked(|r| {
+        r.as_ref().map(|(route, _, _)| {
+            let suffix = if route.tab.is_empty() {
+                String::new()
+            } else {
+                format!("/{}", route.tab)
+            };
+            format!("#/{}/{}{suffix}", route.project, route.page)
+        })
+    });
     let text = if page.is_some() {
         c.t("Back to list", "К списку")
     } else {
-        c.t("Back to board", "К доске")
+        c.t("Back to tickets", "К задачам")
     };
-    view! {<a href=c.href(page.as_deref().unwrap_or("board"))>{text}</a>}.into_any()
+    view! {<a href=page.unwrap_or_else(||c.href("tickets"))>{icon("back")}{text}</a>}.into_any()
 }
+fn overview(c: Ctx, t: &V) -> AnyView {
+    let criteria = rows(t, "criteria");
+    let met = criteria.iter().filter(|r| yes(r, "met")).count();
+    let description = txt(t, "description");
+    let links = rows(t, "links");
+    view!{
+        <div class="stack ticket-copy">
+            <div>
+                <h2 class="ticket-title">{txt(t,"title")}</h2>
+                <div class="line byline">{actor(t)}<time>{timestamp(&t["created_at"])}</time></div>
+            </div>
+            {if description.trim().is_empty() {
+                view!{<small>{c.t("No description yet.","Описание пока не добавлено.")}</small>}.into_any()
+            }else{md(c,description)}}
+            {(!criteria.is_empty()).then(||view!{
+                <div class="stack criteria">
+                    <div class="spread"><h3>{c.t("Acceptance criteria","Критерии приёмки")}</h3>
+                        <Badge tone=if met==criteria.len(){Tone::Success}else{Tone::Neutral}>{format!("{met} / {}",criteria.len())}</Badge>
+                    </div>
+                    {criteria.iter().map(|v|view!{<div>
+                        <Checkbox disabled=true checked=yes(v,"met") label=txt(v,"text")/>
+                        <small>{txt(v,"evidence")}</small>
+                    </div>}).collect_view()}
+                </div>
+            })}
+            {(!links.is_empty()).then(||view!{<div class="stack tight">
+                {links.iter().filter_map(V::as_str).map(|s|if s.starts_with("https://")||s.starts_with("http://"){
+                    view!{<a href=s.to_string() rel="noreferrer" target="_blank">{icon("link")}{s.to_string()}</a>}.into_any()
+                }else{view!{<span>{s.to_string()}</span>}.into_any()}).collect_view()}
+            </div>})}
+        </div>
+    }.into_any()
+}
+
+fn properties(c: Ctx, t: &V) -> AnyView {
+    let assignee = if let Some(uid) = t["assignee_id"].as_i64() {
+        load(
+            c,
+            "list_members",
+            json!({"workspace_id":c.work.get_untracked(),"cursor":uid-1,"limit":1}),
+            move |v| {
+                let person = &v["items"][0];
+                if num(person, "id") == uid {
+                    view!{<span class="actor">{profile_avatar(person)}{txt(person,"username")}</span>}.into_any()
+                } else {
+                    format!("#{uid}").into_any()
+                }
+            },
+        )
+    } else {
+        c.t("Unassigned", "Не назначено").into_any()
+    };
+    let labels = rows(t, "labels");
+    view!{
+        <section class="panel stack properties">
+            <h2>{icon("list")}{c.t("Details","Сведения")}</h2>
+            <dl>
+                <div><dt>{c.t("Priority","Приоритет")}</dt><dd>{board::priority(c,t)}</dd></div>
+                <div><dt>{c.t("Assignee","Исполнитель")}</dt><dd>{assignee}</dd></div>
+                {t["due_at"].as_i64().map(|_|view!{<div><dt>{c.t("Due date","Срок")}</dt><dd>{due_date(t)}</dd></div>})}
+                {t["estimate"].as_i64().map(|n|view!{<div><dt>{c.t("Estimate · min","Оценка · мин")}</dt><dd>{n}</dd></div>})}
+                {t["milestone_id"].as_i64().map(|mid|view!{<div><dt>{c.t("Milestone","Этап")}</dt><dd>
+                    {load(c,"get_project_context",json!({"project_id":c.pid(),"fields":["milestones"]}),move |v|{
+                        rows(&v,"milestones").iter().find(|m|num(m,"id")==mid).map(|m|txt(m,"name")).unwrap_or_else(||format!("#{mid}")).into_any()
+                    })}
+                </dd></div>})}
+                <div><dt>{c.t("Updated","Обновление")}</dt><dd>{timestamp(&t["updated_at"])}</dd></div>
+            </dl>
+            {(!labels.is_empty()).then(||view!{<div class="line">{labels.iter().filter_map(V::as_str).map(|s|{
+                let name=s.to_string();view!{<Badge tone=Tone::Info>{name}</Badge>}
+            }).collect_view()}</div>})}
+        </section>
+    }.into_any()
+}
+
 pub fn detail(c: Ctx, id: i64) -> AnyView {
     let pid = c.pid();
     load(
@@ -219,63 +345,71 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
         move |t| {
             let rev = num(&t, "revision");
             let archived = yes(&t, "archived");
-            let claim = !yes(&t["claim"], "stale")
-                && t["claim"].is_object()
-                && lease(c, "ticket", id).is_some();
-            let links = relations(c, &t);
-            let category = label(c, &txt(&t, "type"));
-            let controls = if archived {
-                action(
-                    c.t("Restore ticket", "Восстановить задачу"),
-                    move || change(c, "restore_ticket", id, rev, json!({})),
-                )
-            } else {
-                view!{
-                {lease_buttons(c,&t,"ticket")}
-                <details><summary>{c.t("Edit ticket","Изменить задачу")}</summary>{editor(c,t.clone())}</details>
-                <div class="line ticket-actions">{back(c)}
-                    {action(c.t("Archive","В архив"),move ||change(c,"archive_ticket",id,rev,json!({})))}
-                </div>
-            }.into_any()
-            };
+            let claim = claims::owns(c, "ticket", &t);
+            let editing = RwSignal::new(false);
+            let data = t.clone();
+            let reports = rows(&t, "reports");
+            let ticket_type = label(c, &txt(&t, "type"));
             view!{
-            <div class="home">
-                <div class="stack">
-                    <article class="panel stack">
-                        <div class="spread"><code>{txt(&t,"key")}</code>{board::status(c,&t)}</div>
-                        <h2 class="ticket-title">{txt(&t,"title")}</h2>
-                        <div class="line"><Badge>{category}</Badge>
-                            {rows(&t,"labels").iter().map(|s|{let name=s.as_str().unwrap_or_default().to_string();view!{<Badge tone=Tone::Info>{name}</Badge>}}).collect_view()}
-                            {(!t["due_at"].is_null()).then(||view!{<small>{c.t("Due ","Срок ")}{timestamp(&t["due_at"])}</small>})}
-                        </div>
-                        {md(c,txt(&t,"description"))}
-                        {rows(&t,"criteria").iter().map(|v|view!{<div class="stack tight"><b>{if yes(v,"met"){"☑ "}else{"☐ "}}{txt(v,"text")}</b><small>{txt(v,"evidence")}</small></div>}).collect_view()}
-                        {rows(&t,"links").iter().filter_map(V::as_str).map(|s|if s.starts_with("https://")||s.starts_with("http://"){view!{<a href=s.to_string() rel="noreferrer" target="_blank">{s.to_string()}</a>}.into_any()}else{view!{<span>{s.to_string()}</span>}.into_any()}).collect_view()}
-                        {controls}
-                    </article>
-                    {records::comments(c,"ticket_id",id)}
+            <div class="ticket-page">
+                <div class="spread ticket-actions">
+                    {back(c)}
+                    {if archived{
+                        icon_action("history",c.t("Restore ticket","Восстановить задачу"),move ||change(c,"restore_ticket",id,rev,json!({})))
+                    }else{
+                        view!{<div class="line" hidden=move ||editing.get()>
+                            <button type="button" class="archive-ticket" on:click=move |_|change(c,"archive_ticket",id,rev,json!({}))>{icon("archive")}{c.t("Archive","В архив")}</button>
+                            <button type="button" id="edit-ticket-button" class="primary" on:click=move |_| editing.set(true)>{icon("edit")}{c.t("Edit ticket","Изменить задачу")}</button>
+                        </div>}.into_any()
+                    }}
                 </div>
-                <div class="stack">
-                    {links}
-                    {records::attachments(c,"ticket_id",id)}
-                    <section class="panel stack">
-                        <h2>{c.t("Reports & handoffs","Отчёты и передача")}</h2>
-                        {(!rows(&t,"reports").is_empty() || t["claim"].is_object()).then(||view!{
-                            <small>{c.t("Claims reserve work. Reports are self-reported; live agent status is unknown.","Бронь резервирует работу. Отчёты предоставлены исполнителем. Активность агента неизвестна.")}</small>
-                        })}
-                        {rows(&t,"reports").iter().map(|r|view!{<article>{actor(r)}<small>{event_time(r)}</small>{md(c,txt(r,"text"))}<p>{txt(r,"evidence")}</p><p>{txt(r,"next_steps")}</p></article>}).collect_view()}
-                        {if claim{report(c,id,rev)}else{view!{<small>{c.t("Claim a ready ticket to record progress.","Возьмите доступную задачу для отчёта.")}</small>}.into_any()}}
-                    </section>
-                    <section class="panel stack">
-                        <h2>{c.t("History","История")}</h2>
-                        {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id}),move |h|items(&h).iter().map(|r|{
-                            let version=num(r,"revision");
-                            view!{<details><summary>"v"{version}" · "{actor(r)}" · "{board::event_name(c,&txt(r,"action"))}</summary>
-                                <small>{event_time(r)}</small><p>{txt(&r["snapshot"],"title")}</p>{md(c,txt(&r["snapshot"],"description"))}
-                                {(rev!=version).then(||action(c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version}))))}
-                            </details>}
-                        }).collect_view().into_any())}
-                    </section>
+                <div class="ticket-layout">
+                    <div class="stack ticket-main">
+                        <article class="panel stack ticket-summary">
+                            {stub(txt(&t,"key"))}
+                            <div class="spread">
+                                <div class="line ticket-meta">
+                                    {board::status(c,&t)}<Badge>{ticket_type}</Badge>
+                                    {archived.then(||view!{<Badge tone=Tone::Warning>{label(c,"archived")}</Badge>})}
+                                </div>
+                                {move ||editing.get().then(||view!{
+                                    <div class="line">
+                                        <button type="submit" form="edit-ticket" class="primary" disabled=move ||c.busy.get()>{icon("check")}{c.t("Confirm","Подтвердить")}</button>
+                                        {icon_action("close",c.t("Cancel","Отмена"),move ||{
+                                            editing.set(false);cancel_edit(c,"edit-ticket-button");
+                                        })}
+                                    </div>
+                                })}
+                            </div>
+                            {move ||if editing.get(){editor(c,data.clone(),editing)}else{overview(c,&data)}}
+                            {(!archived).then(||view!{<div class="ticket-lease" hidden=move ||editing.get()>{lease_buttons(c,&t,"ticket")}</div>})}
+                        </article>
+                        {records::comments(c,"ticket_id",id)}
+                    </div>
+                    <div class="stack ticket-side">
+                        {properties(c,&t)}
+                        {relations(c,&t)}
+                        {records::attachments(c,"ticket_id",id)}
+                        <details class="panel" open=claim || !reports.is_empty()>
+                            <summary>{icon("flag")}{c.t("Reports & handoffs","Отчёты и передача")}</summary>
+                            <div class="stack">
+                                {reports.iter().map(|r|view!{<article>
+                                    {actor(r)}<small>{event_time(r)}</small>{md(c,txt(r,"text"))}<p>{txt(r,"evidence")}</p><p>{txt(r,"next_steps")}</p>
+                                </article>}).collect_view()}
+                                {if claim{report(c,id,rev)}else if reports.is_empty(){view!{<small>{c.t("Claim a ready ticket to record progress.","Возьмите доступную задачу для отчёта.")}</small>}.into_any()}else{().into_any()}}
+                            </div>
+                        </details>
+                        <details class="panel">
+                            <summary>{icon("history")}{c.t("History","История")}</summary>
+                            {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id}),move |h|items(&h).iter().map(|r|{
+                                let version=num(r,"revision");
+                                view!{<details><summary>"v"{version}" · "{actor(r)}" · "{board::event_name(c,&txt(r,"action"))}</summary>
+                                    <small>{event_time(r)}</small><p>{txt(&r["snapshot"],"title")}</p>{md(c,txt(&r["snapshot"],"description"))}
+                                    {(rev!=version).then(||icon_action("history",c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version}))))}
+                                </details>}
+                            }).collect_view().into_any())}
+                        </details>
+                    </div>
                 </div>
             </div>
         }.into_any()
@@ -293,22 +427,23 @@ fn relations(c: Ctx, t: &V) -> AnyView {
         ("related", c.t("Related", "Связано")),
         ("duplicate", c.t("Duplicate", "Дубликат")),
     ];
-    view!{<section class="stack panel">
-        <h2>{c.t("Links","Связи")}</h2>
+    view!{<section class="stack panel ticket-links">
+        <h2>{icon("link")}{c.t("Links","Связи")}</h2>
         {t["parent_id"].as_i64().map(|id|view!{<a href=c.href(&format!("ticket/{id}"))>{c.t("Parent","Родитель")}" #"{id}</a>})}
-        {relations.into_iter().chain([("blocks",c.t("Blocks","Блокирует")),("children",c.t("Child","Подзадача")),("source_ids",c.t("Source","Источник"))]).flat_map(|(kind,name)|rows(t,kind).into_iter().map(move |other|{
+        {relations.into_iter().chain([("blocks",c.t("Blocks","Блокирует")),("children",c.t("Child","Подзадача")),("source_ids",c.t("Source","Источник"))]).filter(|(kind,_)|SHOW_INBOX || *kind!="source_ids").flat_map(|(kind,name)|rows(t,kind).into_iter().map(move |other|{
             let dst=if kind=="source_ids"{"entry"}else{"ticket"};
             view!{<div class="spread"><a href=c.href(&format!("{dst}/{other}"))>{name}" #"{other.to_string()}</a>
-                {relations.iter().any(|(k,_)|*k==kind).then(||action(c.t("Unlink","Разорвать связь"),move ||change(c,"link_tickets",id,rev,json!({"other_id":other,"kind":kind,"remove":true}))))}
+                {relations.iter().any(|(k,_)|*k==kind).then(||icon_action("close",c.t("Unlink","Разорвать связь"),move ||change(c,"link_tickets",id,rev,json!({"other_id":other,"kind":kind,"remove":true}))))}
             </div>}
         })).collect_view()}
+        <details><summary>{icon("plus")}{c.t("Add link","Связать")}</summary>
         <form class="stack" on:submit=move |e|{let f=form(e);change(c,"link_tickets",id,rev,json!({"other_id":int(&f,"other_id"),"kind":val(&f,"kind")}));}>
             <div class="duo">
                 {pick("kind",c.t("Relation","Связь"),pairs(&relations),String::new())}
                 {chooser::reference(c,"other_id",c.t("Ticket","Задача"),0,id,false)}
             </div>
-            {submit(c,c.t("Add link","Связать"))}
-        </form>
+            {icon_submit(c,"link",c.t("Add link","Связать"))}
+        </form></details>
     </section>}.into_any()
 }
 fn report(c: Ctx, id: i64, rev: i64) -> AnyView {
@@ -316,12 +451,12 @@ fn report(c: Ctx, id: i64, rev: i64) -> AnyView {
         let f=form(e);let op=match val(&f,"op").as_str(){"block"=>"report_blocker","handoff"=>"save_handoff","done"=>"complete_ticket",_=>"report_progress"};
         let mut data=json!({"text":val(&f,"text"),"evidence":val(&f,"evidence")});
         if op=="save_handoff"{data["next_steps"]=val(&f,"next_steps").into();}
-        c.submit(op,request(c,id,rev,data),move |_|{if op=="complete_ticket"{c.claims.update(|m|{m.remove(&format!("ticket/{id}"));});}c.refresh();});
+        c.change(op,request(c,id,rev,data));
     }>
         {pick("op",c.t("Action","Действие"),pairs(&[("progress",c.t("Progress","Прогресс")),("block",c.t("Report blocker","Сообщить о препятствии")),("handoff",c.t("Hand off","Передать")),("done",c.t("Complete","Завершить"))]),"progress".into())}
         {area("text",c.t("Report","Отчёт"),"",3,true)}
         {input("evidence",c.t("Evidence","Подтверждение"),"",false)}
         {input("next_steps",c.t("Next steps for handoff","Следующие шаги при передаче"),"",false)}
-        {submit(c,c.t("Submit","Отправить"))}
+        {icon_submit(c,"send",c.t("Submit","Отправить"))}
     </form>}.into_any()
 }

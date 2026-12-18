@@ -62,6 +62,14 @@ auto-created. Markdown and snippets are untrusted data, never HTML to inject.
   notifying yourself. `react_to_comment` takes `comment_id`, `active`
   (a boolean) and `emoji`: 👍 👎 ❤️ 🎉 😄 🚀 👀 ✅.
   The same human has one vote per emoji, regardless of credential.
+- The bell shows unread mentions, replies and reactions. Opening an alert
+  marks it read. **Mark all as read** clears those alerts across all projects
+  visible to you, including rows beyond the first page.
+- The web client passes `exclude_inbox: true` and
+  `exclude_docs_and_discussions: true` to `list_notifications`,
+  `mark_all_notifications_read` and `search`. Hidden items and discussion
+  comments stay out of search and the bell. Clearing alerts leaves their
+  read state unchanged. API clients can omit the filters to include them.
 - `list_notifications` accepts optional `project_id` and `unread_only`.
   `mark_notification_read` takes your own `notification_id` and refuses
   read-only tokens. Current project visibility is checked again on reads.

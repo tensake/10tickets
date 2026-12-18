@@ -13,7 +13,9 @@
 !web/src/**/*.rs
 !web/index.html
 !web/start.js
+!web/snow.js
 !web/mark.svg
 !web/app.css
+!web/style-board-polish.css
 !scripts/
 !scripts/build.sh

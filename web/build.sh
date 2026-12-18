@@ -18,4 +18,5 @@ print(next(pathlib.Path(p["manifest_path"]).parent for p in m["packages"] if p["
 out=${metadata%%$'\n'*}
 assets=${metadata#*$'\n'}/assets
 wasm-bindgen --target web --no-typescript --out-dir web/dist --out-name tickets "$out/$target/$profile/tentickets_web.wasm"
-cp web/{index.html,start.js,app.css,mark.svg} "$assets"/aikyatchi.{js,css} web/dist/
+cp web/{index.html,start.js,snow.js,mark.svg} "$assets"/aikyatchi.{js,css} web/dist/
+cat web/app.css web/style-board-polish.css > web/dist/app.css

@@ -56,8 +56,38 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
         "setup_key username password workspace? project? key?",
     ),
     (
+        "register",
+        "Register without workspace access. A one-use instance code is required unless registration is open.",
+        Public,
+        "username password invite?",
+    ),
+    (
+        "list_users",
+        "List instance accounts and active registration invitations (instance admin only).",
+        Session,
+        "cursor?",
+    ),
+    (
+        "set_registration",
+        "Enable or disable public registration.",
+        SessionWrite,
+        "registration_open password otp?",
+    ),
+    (
+        "create_registration_invite",
+        "Issue a single-use instance registration code.",
+        SessionWrite,
+        "password otp?",
+    ),
+    (
+        "revoke_registration_invite",
+        "Withdraw an instance registration code.",
+        SessionWrite,
+        "invite_id password otp?",
+    ),
+    (
         "accept_invite",
-        "Create an account using a single-use invite.",
+        "Register and join a workspace. When registration is closed the issuer must be the instance admin.",
         Public,
         "invite username password",
     ),
@@ -78,7 +108,55 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
         "update_profile",
         "Edit personal preferences.",
         SessionWrite,
-        "display_name? theme? locale? density? avatar?",
+        "display_name? theme? locale? density? snow? avatar? photo? navigation?",
+    ),
+    (
+        "list_avatars",
+        "Visible profile image versions.",
+        Session,
+        "",
+    ),
+    (
+        "get_workspace_dashboard",
+        "Changes and daily counts for accessible workspace projects.",
+        Project,
+        "workspace_id exclude_inbox? exclude_docs_and_discussions?",
+    ),
+    (
+        "get_workspace_states",
+        "Combined workflow states across visible projects.",
+        Project,
+        "workspace_id",
+    ),
+    (
+        "list_workspace_tickets",
+        "Visible tickets across workspace projects.",
+        Project,
+        "workspace_id cursor? limit? status? category? type? priority? assignee_id? label? skill? max_minutes? milestone_id? parent_id? q? archived? available? blocked? mine? exclude_done? claimed? current? sort?",
+    ),
+    (
+        "list_workspace_inbox",
+        "Visible workspace Inbox messages.",
+        Project,
+        "workspace_id cursor? limit? status?",
+    ),
+    (
+        "list_workspace_documents",
+        "Visible workspace pages.",
+        Project,
+        "workspace_id cursor? limit? archived?",
+    ),
+    (
+        "list_workspace_discussions",
+        "Visible workspace discussions.",
+        Project,
+        "workspace_id cursor? limit? archived?",
+    ),
+    (
+        "get_dashboard",
+        "Recent project changes and daily creation counts.",
+        Project,
+        "project_id exclude_inbox? exclude_docs_and_discussions?",
     ),
     (
         "change_password",
@@ -347,11 +425,17 @@ fn render() -> Value {
             fields["mode"]["enum"] = json!(["read", "write"]);
         }
         if name == "update_profile" {
-            fields["locale"]["enum"] = json!(["en", "ru"]);
+            fields["navigation"] = json!({"type":"array","maxItems":64,"items":{"type":"string"}});
+            fields["photo"] = json!({"type":["string","null"],"contentEncoding":"base64","contentMediaType":"image/jpeg"});
+            fields["locale"]["enum"] = json!(["en", "ru", "ja"]);
             fields["density"]["enum"] = json!(["compact", "comfortable"]);
+            fields["snow"]["enum"] = json!(["auto", "on", "off"]);
         }
         paths[format!("/api/v1/{name}")] = json!({"post":operation(name,summary,access,input)});
     }
+    paths["/api/v1/avatar/{user}"] = json!({"get":{"operationId":"get_avatar","summary":"Workspace member thumbnail","security":Session.security(),
+        "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
+        "responses":{"200":{"description":"Profile photo","content":{"image/jpeg":{}}}}}});
     let mut out = json!({
         "openapi":"3.1.0",
         "info":{"title":"10Tickets REST and live events","version":env!("CARGO_PKG_VERSION"),

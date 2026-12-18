@@ -310,3 +310,52 @@ impl Context<'_, '_> {
         Ok(())
     }
 }
+
+impl Context<'_, '_> {}
+
+pub(super) fn dashboard(tx: &Tx<'_>, projects: &str, v: &Value) -> Result<Value> {
+    let exclude_inbox = flag(v, "exclude_inbox")?;
+    let exclude_docs = flag(v, "exclude_docs_and_discussions")?;
+    // Group UTC days on the server. The feed is independently limited so
+    // activity on unrelated projects cannot push this project's rows out.
+    let start = (now() / 86400 - 13) * 86400;
+    let mut days = [0i64; 14];
+    let mut counts = tx.prepare_cached(
+            "SELECT (created_at-?2)/86400, count(*) FROM events
+             WHERE project_id IN (SELECT value FROM json_each(?1)) AND created_at>=?2 AND created_at<?2+14*86400
+             AND (NOT ?3 OR entity!='inbox')
+             AND (NOT ?4 OR (entity NOT IN ('document','discussion') AND
+                (entity!='comment' OR NOT EXISTS(SELECT 1 FROM comments c WHERE c.id=events.entity_id AND c.discussion_id IS NOT NULL))))
+             AND (action IN ('create_ticket','create_inbox_item','create_milestone')
+                OR (action='created' AND entity IN ('document','discussion','comment')))
+             GROUP BY 1",
+        )?;
+    for row in counts.query_map(params![projects, start, exclude_inbox, exclude_docs], |r| {
+        Ok((r.get::<_, u8>(0)?, r.get::<_, i64>(1)?))
+    })? {
+        let (index, count) = row?;
+        days[usize::from(index)] = count;
+    }
+    let mut stmt=tx.prepare_cached(
+            "SELECT e.entity,e.entity_id,e.action,e.created_at,e.user_id,e.username,e.badge,
+                    COALESCE(t.key,d.title,b.title,i.title),c.ticket_id,c.discussion_id,e.project_id
+             FROM events e
+             LEFT JOIN comments c ON e.entity='comment' AND e.entity_id=c.id AND e.project_id=c.project_id
+             LEFT JOIN tickets t ON t.project_id=e.project_id AND t.id=CASE WHEN e.entity='ticket' THEN e.entity_id ELSE c.ticket_id END
+             LEFT JOIN documents d ON e.entity='document' AND e.entity_id=d.id AND e.project_id=d.project_id
+             LEFT JOIN discussions b ON b.project_id=e.project_id AND b.id=CASE WHEN e.entity='discussion' THEN e.entity_id ELSE c.discussion_id END
+             LEFT JOIN inbox i ON e.entity='inbox' AND e.entity_id=i.id AND e.project_id=i.project_id
+             WHERE e.project_id IN (SELECT value FROM json_each(?1))
+               AND (NOT ?2 OR (e.entity!='inbox' AND json_extract(e.payload,'$.inbox_id') IS NULL)
+               AND (NOT ?3 OR (e.entity NOT IN ('document','discussion') AND c.discussion_id IS NULL
+                    AND json_extract(e.payload,'$.document_id') IS NULL)))
+             ORDER BY e.id DESC LIMIT 12")?;
+    let events = stmt.query_map(params![projects,exclude_inbox,exclude_docs], |r| Ok(json!({
+            "project_id":r.get::<_,i64>(10)?,"entity":r.get::<_,String>(0)?, "entity_id":r.get::<_,i64>(1)?,
+            "action":r.get::<_,String>(2)?, "created_at":r.get::<_,i64>(3)?,
+            "user_id":r.get::<_,i64>(4)?, "username":r.get::<_,String>(5)?,
+            "badge":r.get::<_,Option<String>>(6)?, "title":r.get::<_,Option<String>>(7)?,
+            "ticket_id":r.get::<_,Option<i64>>(8)?, "discussion_id":r.get::<_,Option<i64>>(9)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"start":start,"days":days,"items":events}))
+}

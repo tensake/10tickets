@@ -56,6 +56,7 @@ pub fn run(tx: &Transaction<'_>, actor: &Actor, op: &str, args: &Value) -> Optio
         }
         "list_notifications" => req.notifications(),
         "mark_notification_read" => req.mark_read(),
+        "mark_all_notifications_read" => req.mark_all_read(),
         _ => return None,
     })
 }

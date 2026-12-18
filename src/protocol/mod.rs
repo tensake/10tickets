@@ -166,6 +166,7 @@ impl ServerHandler for Tickets {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Subscribe {
+    heartbeat: Option<bool>,
     cursor: Option<i64>,
     project_id: Option<i64>,
 }
@@ -210,6 +211,12 @@ async fn events(
     }
     let stream = async_stream::stream! {
         let _permit = permit;
+        // Opt-in visible heartbeats let the browser detect a half-open stream.
+        // Flush one immediately so an idle project never waits for a first edit.
+        let heartbeat = args.heartbeat.unwrap_or(false);
+        if heartbeat {
+            yield Ok::<Event, Infallible>(Event::default().event("heartbeat").data("ok"));
+        }
         while !shutdown.is_cancelled() {
             if let Some(rows) = page["items"].as_array() {
                 for row in rows {
@@ -227,7 +234,11 @@ async fn events(
                 // without waiting indefinitely for the next change.
                 tokio::select! {
                     () = shutdown.cancelled() => break,
-                    () = tokio::time::sleep(Duration::from_secs(15)) => (),
+                    () = tokio::time::sleep(Duration::from_secs(15)) => {
+                        if heartbeat {
+                            yield Ok(Event::default().event("heartbeat").data("ok"));
+                        }
+                    },
                     result = signal.changed() => if result.is_err() { break; },
                 }
             }

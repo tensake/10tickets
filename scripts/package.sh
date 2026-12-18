@@ -14,7 +14,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 dir="$scratch/$name"
 mkdir -p "$dir"/{web/dist,scripts}
 install -m 755 target/release/tentickets "$dir/"
-install -m 644 web/dist/{index.html,mark.svg,start.js,tickets.js,tickets_bg.wasm,aikyatchi.css,aikyatchi.js,app.css} "$dir/web/dist/"
+install -m 644 web/dist/{index.html,mark.svg,start.js,snow.js,tickets.js,tickets_bg.wasm,aikyatchi.css,aikyatchi.js,app.css} "$dir/web/dist/"
 install -m 755 scripts/{local_test,snapshot}.py "$dir/scripts/"
 cp -r LICENSE README.md PROGRESS.md docs "$dir/"
 tar -C "$scratch" -czf "$scratch/$name.tar.gz" "$name"

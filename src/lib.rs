@@ -1,5 +1,6 @@
 mod access;
 pub mod auth;
+mod avatar;
 pub mod base;
 pub mod collab;
 pub mod domain;
@@ -165,6 +166,7 @@ pub fn router(config: Config) -> Result<Router> {
     let assets = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
     Ok(Router::new()
         .route("/health", get(health))
+        .route("/api/v1/avatar/{user}", get(avatar::show))
         .route(
             "/api/v1/{op}",
             post(api).layer(DefaultBodyLimit::max(256 * 1024)),

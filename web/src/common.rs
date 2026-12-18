@@ -47,6 +47,64 @@ pub fn focus(id: &str) {
         let _ = e.focus();
     }
 }
+pub fn cancel_edit(c: Ctx, trigger: &str) {
+    let trigger = trigger.to_owned();
+    request_animation_frame(move || {
+        focus(&trigger);
+        // The cancelled form has unmounted. Keep protecting any other draft.
+        if document()
+            .query_selector(":is(.ticket-page,.idea-list) form[data-draft]")
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            c.dirty.set(false);
+            if c.behind.get_untracked() {
+                c.refresh();
+            }
+        }
+    });
+}
+impl Ctx {
+    pub fn reload_avatars(self) {
+        spawn_local(async move {
+            if let Ok(versions) = self.call("list_avatars", json!({})).await
+                && self.avatars.with_untracked(|old| *old != versions)
+            {
+                self.avatars.set(versions);
+            }
+        });
+    }
+}
+pub fn photo(c: Ctx, uid: i64, fallback: String) -> AnyView {
+    let version = Memo::new(move |_| c.avatars.with(|v| num(v, &uid.to_string())));
+    (move ||{
+        let rev=version.get();
+        if rev>0{
+            view!{<img class="user-photo" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
+        }else if fallback.is_empty(){().into_any()}
+        else{view!{<i class="monogram">{fallback.clone()}</i>}.into_any()}
+    }).into_any()
+}
+pub fn initials(display: &str, username: &str) -> String {
+    let name = if display.trim().is_empty() {
+        username
+    } else {
+        display
+    };
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|s| s.chars().next()).unwrap_or('?');
+    let last = words.next_back().and_then(|s| s.chars().next());
+    std::iter::once(first)
+        .chain(last)
+        .flat_map(char::to_uppercase)
+        .take(2)
+        .collect()
+}
+pub fn profile_avatar(user: &V) -> AnyView {
+    let fallback = initials(&txt(user, "display_name"), &txt(user, "username"));
+    photo(expect_context::<Ctx>(), num(user, "id"), fallback)
+}
 pub fn actor(v: &V) -> AnyView {
     let a = if v["actor"].is_object() {
         &v["actor"]
@@ -55,7 +113,12 @@ pub fn actor(v: &V) -> AnyView {
     };
     let name = txt(a, "username");
     let badge = txt(a, "badge");
-    view!{<span class="actor">{name}{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
+    let avatar = photo(
+        expect_context::<Ctx>(),
+        a["user_id"].as_i64().unwrap_or_else(|| num(a, "author_id")),
+        String::new(),
+    );
+    view!{<span class="actor">{avatar}{name}{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
 }
 pub fn md(c: Ctx, source: String) -> AnyView {
     let options = MarkdownOptions {
@@ -126,6 +189,16 @@ pub fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
 pub fn submit(c: Ctx, label: &'static str) -> AnyView {
     view! {<Button kind=ButtonType::Submit disabled=c.busy>{label}</Button>}.into_any()
 }
+pub fn icon_submit(c: Ctx, glyph: &'static str, label: &'static str) -> AnyView {
+    view! {<Button kind=ButtonType::Submit disabled=c.busy>{icon(glyph)}{label}</Button>}.into_any()
+}
+pub fn icon_action(
+    glyph: &'static str,
+    label: &'static str,
+    doit: impl Fn() + 'static + Send + Sync,
+) -> AnyView {
+    view!{<Button variant=ButtonVariant::Outline size=ButtonSize::Small on_press=Callback::new(move |_|doit())>{icon(glyph)}{label}</Button>}.into_any()
+}
 pub fn action(label: &str, doit: impl Fn() + 'static + Send + Sync) -> AnyView {
     let label = label.to_string();
     view!{<Button variant=ButtonVariant::Outline size=ButtonSize::Small on_press=Callback::new(move |_|doit())>{label}</Button>}.into_any()
@@ -138,7 +211,9 @@ pub fn icon(key: &str) -> AnyView {
         "home" => "M3 10 12 3l9 7v10h-6v-7H9v7H3z",
         "mine" => "M3 21c0-10 18-10 18 0M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
         "inbox" => "M3 13 6 4h12l3 9v7H3ZM3 13h5l2 3h4l2-3h5",
-        "board" => "M3 4h18v16H3zM9 4v16M15 4v16",
+        "tickets" | "board" => "M3 4h18v16H3zM9 4v16M15 4v16",
+        "claimed" => "M3 20v-2a5 5 0 0 1 5-5h4M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M13 17l3 3 6-7",
+        "available" => "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M8 12l3 3 5-6",
         "list" => "M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12",
         "ideas" => "M9 18c0-4-4-4-4-9a7 7 0 1 1 14 0c0 5-4 5-4 9zM10 21h4",
         "docs" => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h8m-8 4h5",
@@ -148,8 +223,29 @@ pub fn icon(key: &str) -> AnyView {
         "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
         "project" => "M3 6h7l2 3h9v11H3z",
         "trash" => "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+        "people" => {
+            "M2 20c0-8 14-8 14 0M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7m1 3q5 0 5 6"
+        }
+        "workspace" => "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+        "project-select" => "M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",
+        "chevrons" => "M7 9l5-5 5 5M7 15l5 5 5-5",
         "menu" => "M3 4h18v16H3zM10 4v16",
         "plus" => "M12 4v16m-8-8h16",
+        "check" => "M4 12l5 5L20 6",
+        "reply" => "M10 5 3 12l7 7M3 12h10q8 0 8 8",
+        "edit" => "m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4",
+        "react" => "M21 12a9 9 0 1 1-9-9M8 14q4 5 8 0M9 9v1m6-1v1M18 2v6m-3-3h6",
+        "archive" => "M3 4h18v5H3zM5 9v11h14V9m-10 4h6",
+        "history" => "M4 5v5h5M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2",
+        "release" => "M4 10h15v11H4zM8 10V7a4 4 0 0 1 8 0m-4 8v2",
+        "link" => "m9 15 6-6M9 8l3-3a5 5 0 1 1 7 7l-3 3M8 9l-3 3a5 5 0 1 0 7 7l3-3",
+        "send" => "M3 3l18 9-18 9 3-9zM6 12h15",
+        "upload" => "M4 15v5h16v-5M12 15V3m-5 5 5-5 5 5",
+        "attachment" => "M15 7 7 15a2 2 0 0 0 3 3L20 8a4 4 0 0 0-6-6L4 12a6 6 0 0 0 9 9l8-8",
+        "flag" => "M5 21V4l7-1 7 2v9l-7-2-7 1",
+        "back" => "M20 12H4l7-7m-7 7 7 7",
+        "close" => "m6 6 12 12M18 6 6 18",
+        "more" => "M5 12h.2m6.8 0h.2m6.8 0h.2",
         "arrow" => "M4 12h16m-7-7 7 7-7 7",
         _ => "M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0",
     };
@@ -159,7 +255,7 @@ pub fn label(c: Ctx, key: &str) -> String {
     let text = match key {
         "home" => c.t("Home", "Главная"),
         "board" => c.t("Board", "Доска"),
-        "list" => c.t("All tickets", "Все задачи"),
+        "tickets" => c.t("Tickets", "Задачи"),
         "mine" => c.t("My tickets", "Мои задачи"),
         "ideas" => c.t("Ideas", "Идеи"),
         "notifications" => c.t("Notifications", "Уведомления"),
@@ -167,7 +263,7 @@ pub fn label(c: Ctx, key: &str) -> String {
         "entry" => c.t("Source message", "Исходное сообщение"),
         "docs" => c.t("Docs", "Документы"),
         "discussion" => c.t("Discussions", "Обсуждения"),
-        "project" => c.t("Project", "Проект"),
+        "project" => c.t("Workspace", "Пространство"),
         "settings" => c.t("Settings", "Настройки"),
         "search" => c.t("Search", "Поиск"),
         "trash" => c.t("Trash", "Корзина"),

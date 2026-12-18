@@ -39,7 +39,7 @@ pub fn panel(c: Ctx, admin: bool) -> AnyView {
                         ("tickets",c.t("Tickets","Задачи")),("inbox",c.t("Inbox","Входящие")),
                         ("documents",c.t("Documents","Документы")),("comments",c.t("Comments","Комментарии")),
                         ("attachments",c.t("Attachments","Файлы")),("events",c.t("Events","События"))
-                    ].iter().map(|(key,title)|view!{<div class="spread"><span>{*title}</span><code>{num(&v["records"],key)}</code></div>}).collect_view()}
+                    ].iter().filter(|(key,_)|visible_section(key)).map(|(key,title)|view!{<div class="spread"><span>{*title}</span><code>{num(&v["records"],key)}</code></div>}).collect_view()}
                 </div>
             }.into_any()))}
         })}

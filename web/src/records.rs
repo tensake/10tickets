@@ -1,6 +1,6 @@
 use super::*;
 
-fn destination(m: &V, notify: bool) -> String {
+pub fn destination(m: &V, notify: bool) -> String {
     let kind = txt(m, if notify { "entity" } else { "kind" });
     let mut id = num(m, if notify { "entity_id" } else { "id" });
     let page = match kind.as_str() {
@@ -36,8 +36,8 @@ pub fn paged(
             view!{
                 {f(&v)}
                 <div class="line pager">
-                    {(!cursors.get_untracked().is_empty()).then(||action(c.t("Back","Назад"),move ||cursors.update(|v|{v.pop();})))}
-                    {(next>0).then(||action(c.t("More","Ещё"),move ||cursors.update(|v|v.push(next))))}
+                    {(!cursors.get_untracked().is_empty()).then(||icon_action("back",c.t("Back","Назад"),move ||cursors.update(|v|{v.pop();})))}
+                    {(next>0).then(||icon_action("arrow",c.t("More","Ещё"),move ||cursors.update(|v|v.push(next))))}
                 </div>
             }.into_any()
         })
@@ -63,20 +63,6 @@ pub fn search(c: Ctx) -> AnyView {
         }).collect_view()}</div>}.into_any()
     })
 }
-pub fn notifications(c: Ctx) -> AnyView {
-    paged(c, "list_notifications", json!({}), move |v| {
-        if items(v).is_empty() {
-            return empty(c, c.t("No notifications.", "Нет уведомлений."));
-        }
-        view!{<div class="panel">{items(v).iter().map(|m|{
-            let id=num(m,"id");let pid=num(m,"project_id");
-            view!{<div class="spread"><a class="event" href=destination(m,true)>{actor(m)}" · "{label(c,&txt(m,"kind"))}<small>{timestamp(&m["created_at"])}</small></a>
-                {(!yes(m,"read")).then(||action(c.t("Mark read","Прочитано"),move ||c.change("mark_notification_read",json!({"project_id":pid,"notification_id":id}))))}
-            </div>}
-        }).collect_view()}</div>}.into_any()
-    })
-}
-
 pub fn inbox(c: Ctx, id: i64) -> AnyView {
     let pid = c.pid();
     if id != 0 {
@@ -87,8 +73,7 @@ pub fn inbox(c: Ctx, id: i64) -> AnyView {
             move |m| {
                 let rev = num(&m, "revision");
                 let archived = m["status"] == "archived";
-                let claimed =
-                    ticket::lease(c, "inbox", id).is_some() && m["status"] == "processing";
+                let claimed = claims::owns(c, "inbox", &m) && m["status"] == "processing";
                 view!{<div class="home">
                 <article class="stack panel">
                     <div class="spread"><a href=c.href("inbox")>{c.t("Back to inbox","К входящим")}</a>{label(c,&txt(&m,"status"))}</div>
@@ -116,17 +101,21 @@ pub fn inbox(c: Ctx, id: i64) -> AnyView {
     };
     let status = RwSignal::new(String::from(initial));
     view!{
-        <div class="home">
+        <div class="home inbox-layout">
+            <div class="stack">
             <section class="panel stack">
                 <form id="new-inbox" class="stack" on:submit=move |e|{
-                    let f=form(e);c.submit("create_inbox_item",json!({"project_id":pid,"title":val(&f,"title"),"text":val(&f,"text")}),move |_|{account::reset_form("new-inbox");status.set(String::new());c.refresh();});
+                    let f=form(e);c.submit("create_inbox_item",json!({"project_id":if pid<0{int(&f,"project_id").unwrap_or_default()}else{pid},"title":val(&f,"title"),"text":val(&f,"text")}),move |_|{account::reset_form("new-inbox");status.set(String::new());c.refresh();});
                 }>
                     <h2>{c.t("Capture a conversation","Сохранить обсуждение")}</h2>
+                    {(pid<0).then(||pick("project_id",c.t("Project","Проект"),c.projects.with_untracked(|ps|ps.iter().filter(|p|num(p,"workspace_id")==-pid).map(|p|(txt(p,"id"),txt(p,"name"))).collect()),String::new()))}
                     {input("title",c.t("Title (optional)","Название (необязательно)"),"",false)}
                     {area("text",c.t("Paste the original text","Вставьте исходный текст"),"",8,true)}
                     <div>{submit(c,c.t("Add to inbox","Добавить во входящие"))}</div>
                 </form>
             </section>
+            <Section class="stack">{alerts::feed(c)}</Section>
+            </div>
             <section class="panel stack">
                 <select class="ak-input" aria-label=c.t("Inbox status","Статус входящих") on:input=move |e|e.stop_propagation() on:change=move |e|status.set(event_target_value(&e))>
                     <option value="">{c.t("All messages","Все сообщения")}</option>
@@ -134,8 +123,8 @@ pub fn inbox(c: Ctx, id: i64) -> AnyView {
                 </select>
                 {move ||paged(c,"list_inbox",json!({"project_id":pid,"status":status.get(),"limit":15}),move |v|{
                     if items(v).is_empty(){return empty(c,c.t("No messages yet.","Пока нет сообщений."));}
-                    items(v).iter().map(|m|view!{<a href=c.href(&format!("entry/{}",m["id"])) class="event">
-                        <div class="spread">{actor(m)}<small>{label(c,&txt(m,"status"))}</small></div>
+                    items(v).iter().map(|m|view!{<a href=format!("#/{}/entry/{}",m["project_id"],m["id"]) class="event">
+                        <div class="spread">{actor(m)}{(pid<0).then(||view!{<code>{c.project_name(num(m,"project_id"))}</code>})}<small>{label(c,&txt(m,"status"))}</small></div>
                         <b>{txt(m,"title")}</b><span class="clip">{txt(m,"text")}</span>
                     </a>}).collect_view().into_any()
                 })}
@@ -146,13 +135,13 @@ pub fn inbox(c: Ctx, id: i64) -> AnyView {
 fn process(c: Ctx, id: i64, rev: i64) -> AnyView {
     view!{<form class="stack" on:submit=move |e|{
         let f=form(e);
-        let mut create=split(&f,"tasks",'\n').iter().map(|t|json!({"title":t,"status":"ready"})).collect::<Vec<_>>();
-        create.extend(split(&f,"ideas",'\n').iter().map(|t|json!({"title":t,"type":"Idea"})));
+        let create=split(&f,"tasks",'\n').iter().map(|t|json!({"title":t,"status":"ready"})).collect::<Vec<_>>();
+        let ideas=split(&f,"ideas",'\n');
         let link=split(&f,"link",',').iter().filter_map(|s|s.parse::<i64>().ok()).collect::<Vec<_>>();
-        c.change("process_inbox_item",json!({"project_id":c.pid(),"inbox_id":id,"expected_revision":rev,"claim_id":ticket::lease(c,"inbox",id),"idempotency_key":format!("inbox-{id}-{rev}-{}",c.uid()),"link":link,"create":create,"notes":val(&f,"notes")}));
+        c.change("process_inbox_item",json!({"project_id":c.pid(),"inbox_id":id,"expected_revision":rev,"claim_id":ticket::lease(c,"inbox",id),"idempotency_key":format!("inbox-{id}-{rev}-{}",c.uid()),"link":link,"create":create,"ideas":ideas,"notes":val(&f,"notes")}));
     }>
         {area("tasks",c.t("Ready tickets, one title per line","Готовые задачи по одной на строку"),"",3,false)}
-        {area("ideas",c.t("Ideas, one title per line","Идеи по одной на строку"),"",2,false)}
+        {area("ideas",c.t("Workspace ideas · visible to everyone, one per line","Идеи пространства · видны всем, по одной на строку"),"",2,false)}
         {chooser::reference(c,"link",c.t("Link existing tickets","Связать с задачами"),0,0,false)}
         {area("notes",c.t("Notes","Заметки"),"",2,false)}
         {submit(c,c.t("Process & link","Обработать и связать"))}
@@ -177,22 +166,22 @@ fn content(c: Ctx, id: i64, doc: bool) -> AnyView {
         let archived = RwSignal::new(c.route.with_untracked(|r| r.archive));
         return view!{<div class="home">
             <section class="panel stack">
-                <label><input type="checkbox" prop:checked=move ||archived.get() on:input=move |e|e.stop_propagation() on:change=move |e|archived.set(event_target_checked(&e))/>{c.t("Show archived","Показать архив")}</label>
+                <span on:input=move |e|e.stop_propagation()><Checkbox checked=archived on_change=Callback::new(move |checked|archived.set(checked)) label=c.t("Show archived","Показать архив")/></span>
                 {move ||{
                     let trash=archived.get();
                     paged(c,if doc{"list_documents"}else{"list_discussions"},json!({"project_id":pid,"archived":trash}),move |v|{
                         if items(v).is_empty(){return empty(c,c.t("Nothing here yet.","Здесь пока пусто."));}
                         items(v).iter().map(|m|{
-                            let id=num(m,"id");let rev=num(m,"revision");
+                            let id=num(m,"id");let rev=num(m,"revision");let project=num(m,"project_id");
                             view!{<div class="spread">
-                                <a class="event" href=c.href(&format!("{page}/{id}"))><b>{txt(m,"title")}</b><small>"#"{id}" · "{actor(m)}" · "{timestamp(&m["updated_at"])}</small></a>
-                                {trash.then(||action(c.t("Restore","Восстановить"),move ||c.change(edit,json!({"project_id":pid,(key):id,"expected_revision":rev,"archived":false}))))}
+                                <a class="event" href=format!("#/{project}/{page}/{id}")>{(pid<0).then(||view!{<code>{c.project_name(project)}</code>})}<b>{txt(m,"title")}</b><small>"#"{id}" · "{actor(m)}" · "{timestamp(&m["updated_at"])}</small></a>
+                                {trash.then(||action(c.t("Restore","Восстановить"),move ||c.change(edit,json!({"project_id":project,(key):id,"expected_revision":rev,"archived":false}))))}
                             </div>}
                         }).collect_view().into_any()
                     })
                 }}
             </section>
-            <section class="panel stack">{composer(c,V::Null,doc)}</section>
+            {if pid<0{project::directory(c,page)}else{view!{<section class="panel stack">{composer(c,V::Null,doc)}</section>}.into_any()}}
         </div>}.into_any();
     }
     load(
@@ -234,11 +223,11 @@ pub fn history(c: Ctx, key: &'static str, id: i64, rev: i64) -> AnyView {
         let version=num(m,"revision");
         let preview=RwSignal::new(false);
         view!{<div class="line"><b>"v"{version}</b>{actor(m)}<small>{timestamp(&m["created_at"])}</small>
-            {action(c.t("Inspect","Посмотреть"),move ||preview.update(|v|*v = !*v))}
+            {icon_action("search",c.t("Inspect","Посмотреть"),move ||preview.update(|v|*v = !*v))}
             {move ||preview.get().then(||load(c,"get_revision",json!({"project_id":pid,(key):id,"revision":version}),move |v|{
                 view!{<article>
                     {md(c,txt(&v["snapshot"],"body"))}
-                    {(rev!=version).then(||action(c.t("Restore version","Восстановить версию"),move ||c.change("restore_revision",json!({"project_id":pid,(key):id,"revision":version,"expected_revision":rev}))))}
+                    {(rev!=version).then(||icon_action("history",c.t("Restore version","Восстановить версию"),move ||c.change("restore_revision",json!({"project_id":pid,(key):id,"revision":version,"expected_revision":rev}))))}
                 </article>}.into_any()
             }))}
         </div>}
@@ -270,30 +259,15 @@ fn composer(c: Ctx, m: V, doc: bool) -> AnyView {
 }
 pub use crate::thread::comments;
 
-pub fn mentions(c: Ctx) -> AnyView {
-    let pid = c.pid();
-    view!{
-        <section class="panel" id="personal-updates">
-            <div class="spread"><h2>{c.t("Mentions & replies","Упоминания и ответы")}</h2><a class="go" href=c.href("notifications")>{c.t("All notifications","Все уведомления")}</a></div>
-            {load(c,"list_notifications",json!({"project_id":pid,"unread_only":true,"limit":6}),move |v|{
-                if items(&v).is_empty(){return empty(c,c.t("No unread notifications.","Нет непрочитанных уведомлений."));}
-                items(&v).iter().map(|m|view!{
-                    <a class="event" href=destination(m,true)><span>{actor(m)}" · "{label(c,&txt(m,"kind"))}" · "{label(c,&txt(m,"entity"))}</span><time>{timestamp(&m["created_at"])}</time></a>
-                }).collect_view().into_any()
-            })}
-        </section>
-    }.into_any()
-}
-
 /// Archived content remains in its original section, so the same permissions,
 /// pagination and restore mechanics apply regardless of entry point.
 pub fn trash_links(c: Ctx) -> AnyView {
     view!{
         <section class="stack archive-links">
-            <div class="line">
+            {(SHOW_DOCS_AND_DISCUSSIONS || SHOW_INBOX).then(||view!{<div class="line">
                 <b>{c.t("Also in Trash","Также в корзине")}</b>
-                {["docs","discussion","inbox"].map(|k|view!{<a class="go" href=c.href(&format!("{k}/archived"))>{icon(k)}{label(c,k)}</a>})}
-            </div>
+                {["docs","discussion","inbox"].into_iter().filter(|k|visible_section(k)).map(|k|view!{<a class="go" href=c.href(&format!("{k}/archived"))>{icon(k)}{label(c,k)}</a>}).collect_view()}
+            </div>})}
             <small>{c.t("Find archived comments and attachments on the original item.","Ищите архивные комментарии и вложения в исходной записи.")}</small>
         </section>
     }.into_any()
@@ -301,16 +275,15 @@ pub fn trash_links(c: Ctx) -> AnyView {
 pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
     let pid = c.pid();
     let archived = RwSignal::new(false);
-    view!{<section class="panel stack">
-        <h2>{c.t("Attachments","Вложения")}</h2>
-        {action(c.t("Show/hide archived","Показать/скрыть архив"),move ||archived.update(|v|*v = !*v))}
+    view!{<details class="panel files"><summary>{icon("attachment")}{c.t("Attachments","Вложения")}</summary><div class="stack">
+        {icon_action("archive",c.t("Show/hide archived","Показать/скрыть архив"),move ||archived.update(|v|*v = !*v))}
         {move ||{
             let trash=archived.get();
             paged(c,"list_attachments",json!({"project_id":pid,(key):id,"archived":trash}),move |v|items(v).iter().map(|a|{
             let file=num(a,"id");let rev=num(a,"revision");
             view!{<div class="spread">
                 {if trash{view!{<span>{txt(a,"filename")}</span>}.into_any()}else{view!{<a download href=format!("/api/v1/attachments/{file}")>{txt(a,"filename")}</a>}.into_any()}}
-                {action(if trash{c.t("Restore","Восстановить")}else{c.t("Archive","В архив")},move ||c.change(if trash{"restore_attachment"}else{"archive_attachment"},json!({"project_id":pid,"attachment_id":file,"expected_revision":rev})))}
+                {icon_action(if trash{"history"}else{"archive"},if trash{c.t("Restore","Восстановить")}else{c.t("Archive","В архив")},move ||c.change(if trash{"restore_attachment"}else{"archive_attachment"},json!({"project_id":pid,"attachment_id":file,"expected_revision":rev})))}
             </div>}
         }).collect_view().into_any())}}
         <form class="stack" on:submit=move |e|{
@@ -328,8 +301,8 @@ pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
                 if ok{c.refresh();}else{c.error.set(c.t("Upload failed. Check size and access.","Не удалось загрузить. Проверьте размер и права доступа.").into());}
             });
         }>
-            <input name="file" aria-label=c.t("Choose file","Выбрать файл") type="file" required/>
-            {submit(c,c.t("Upload file","Загрузить файл"))}
+            <input class="ak-input" name="file" aria-label=c.t("Choose file","Выбрать файл") type="file" required/>
+            {icon_submit(c,"upload",c.t("Upload file","Загрузить файл"))}
         </form>
-    </section>}.into_any()
+    </div></details>}.into_any()
 }

@@ -1,7 +1,6 @@
 services:
   tickets:
-    build: .
-    image: tentickets:local
+    image: ${TEN_IMAGE:-ghcr.io/tensake/10tickets:v0.1.1}
     ports:
       - "127.0.0.1:7310:7310"
     environment:

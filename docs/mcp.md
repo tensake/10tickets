@@ -124,6 +124,7 @@ account and membership administration are not MCP tools.
 > complete_ticket for direct completion, or release_ticket if stopping.
 > Resume by reading get_handoff and get_changes from the saved event cursor.
 
+Idea titles in the `ideas` array are visible to the entire workspace.
 Example `process_inbox_item` arguments, assuming 1 is the project, 8 is the
 claimed source, and 14 is Alex's existing sessions ticket. Substitute returned
 IDs and lease, and generate a fresh random retry key for each logical action:
@@ -138,10 +139,10 @@ IDs and lease, and generate a fresh random retry key for each logical action:
   "link": [14],
   "create": [
     {"title":"GitHub login","ref":"login","status":"ready","criteria":["Sign in"]},
-    {"title":"Password recovery","status":"ready"},
-    {"title":"2FA later","type":"Idea","ref":"later"}
+    {"title":"Password recovery","status":"ready","ref":"recovery"}
   ],
-  "dependencies": [{"ticket":"later","blocked_by":"login"}],
+  "ideas": ["2FA later"],
+  "dependencies": [{"ticket":"recovery","blocked_by":"login"}],
   "notes": "Alex already owns sessions. Keep 2FA as an idea."
 }
 ```
@@ -163,7 +164,9 @@ See [tickets and coordination](tickets.md) for field and lease details.
   for all visible projects. Omit cursor to subscribe from now. Each message
   has a numeric SSE `id` and a JSON event with that same ID. On reconnect,
   `Last-Event-ID` overrides the query cursor. Disable proxy buffering and
-  allow idle timeouts longer than 15 seconds.
+  allow idle timeouts longer than 15 seconds. The browser also passes
+  `heartbeat=true` to request a named `heartbeat` event on connection and
+  every 15 seconds while idle. These events carry no ID or project data.
 - The stream reads the persisted log in pages of 16 with a single coalescing
   wake signal, capped at 64 open streams. It rechecks credentials and access
   at page boundaries and periodically while idle. No event retention expiry

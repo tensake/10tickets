@@ -258,10 +258,28 @@ fn recovery(tx: &Transaction, user: i64) -> Result<String> {
     Ok(code)
 }
 fn me(tx: &Transaction, a: &Actor, secret: &str) -> Result<Value> {
-    Ok(tx.query_row("SELECT display_name,theme,locale,density,avatar,totp IS NOT NULL FROM users WHERE id=?",[a.user_id],|r|
-        Ok(json!({"bootstrap":false,"csrf":csrf(secret),"user":{"id":a.user_id,"username":a.username,"display_name":r.get::<_,String>(0)?,
-        "theme":r.get::<_,String>(1)?,"locale":r.get::<_,String>(2)?,"density":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?,
-        "totp":r.get::<_,bool>(5)?}})))?)
+    // The browser can recognize the same sign-in after reload without putting
+    // a cookie, CSRF token or database credential into web storage.
+    let session_key = hex::encode(digest(&format!("v1:storage:{secret}")));
+    let user = tx.query_row(
+        "SELECT display_name,theme,locale,density,avatar,totp IS NOT NULL,navigation,
+                EXISTS(SELECT 1 FROM avatars WHERE user_id=users.id),
+                EXISTS(SELECT 1 FROM instance WHERE admin_id=users.id),snow
+         FROM users WHERE id=?",
+        [a.user_id],
+        |r| {
+            let navigation: Value =
+                serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
+            Ok(json!({
+                "id":a.user_id,"username":a.username,"display_name":r.get::<_,String>(0)?,
+                "theme":r.get::<_,String>(1)?,"locale":r.get::<_,String>(2)?,
+                "density":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?,
+                "totp":r.get::<_,bool>(5)?,"navigation":navigation,"has_photo":r.get::<_,bool>(7)?,"instance_admin":r.get::<_,bool>(8)?,
+                "snow":r.get::<_,String>(9)?
+            }))
+        },
+    )?;
+    Ok(json!({"bootstrap":false,"session_key":session_key,"csrf":csrf(secret),"user":user}))
 }
 type Reply = (Value, Option<String>);
 fn session(tx: &Transaction, a: &Actor) -> Result<Reply> {
@@ -300,12 +318,17 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
         "me" | "bootstrap"
             | "login"
             | "accept_invite"
+            | "register"
+            | "set_registration"
+            | "create_registration_invite"
+            | "revoke_registration_invite"
             | "recover_account"
             | "logout"
             | "update_profile"
             | "create_invite"
             | "join_workspace"
             | "list_tokens"
+            | "list_avatars"
             | "list_sessions"
             | "create_token"
             | "revoke_token"
@@ -323,6 +346,7 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "disable_webhook"
             | "test_webhook"
             | "replay_webhook"
+            | "list_users"
             | "list_invites"
     ) {
         return Ok((app.call(h, &op, v).await?, None));
@@ -344,7 +368,7 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
                 }
                 let fresh: bool =
                     tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM users)", [], |r| r.get(0))?;
-                Ok((json!({"bootstrap":fresh,"user":null,"csrf":""}), None))
+                Ok((json!({"bootstrap":fresh,"registration_open":registration_open(tx)?,"user":null,"csrf":""}), None))
             })
             .await;
     }
@@ -353,7 +377,9 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
         "logout"
             | "update_profile"
             | "list_tokens"
+            | "list_avatars"
             | "list_sessions"
+            | "list_users"
             | "list_invites"
             | "join_workspace"
     ) {
@@ -388,9 +414,50 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
     result
 }
 
+fn registration_open(tx: &Transaction) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM instance WHERE registration_open=1)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn instance_admin(tx: &Transaction, user: i64) -> Result<()> {
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM instance WHERE admin_id=?)",
+        [user],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::forbidden());
+    }
+    Ok(())
+}
+
+// Check before hashing and again in the write transaction, since a code can
+// expire, be used or revoked, or registration can close during password hashing.
+fn signup_allowed(tx: &Transaction, workspace: bool, code: Option<&[u8]>) -> Result<()> {
+    let Some(digest) = code else {
+        return if !workspace && registration_open(tx)? {
+            Ok(())
+        } else {
+            Err(Error::forbidden())
+        };
+    };
+    let sql = if workspace {
+        "SELECT 1 FROM invites i JOIN instance s ON s.id=1
+         WHERE i.digest=? AND i.expires_at>? AND (s.registration_open OR i.created_by=s.admin_id)"
+    } else {
+        "SELECT 1 FROM registration_invites WHERE digest=? AND expires_at>?"
+    };
+    tx.query_row(sql, params![digest, now()], |_| Ok(()))
+        .optional()?
+        .ok_or_else(Error::auth)
+}
+
 async fn protected(app: &App, cred: Option<Credential>, op: &str, v: Value) -> Result<Reply> {
     match op {
-        "bootstrap" | "accept_invite" => {
+        "bootstrap" | "accept_invite" | "register" => {
+            let workspace = op == "accept_invite";
             let first = op == "bootstrap";
             if first
                 && !app
@@ -403,32 +470,42 @@ async fn protected(app: &App, cred: Option<Credential>, op: &str, v: Value) -> R
             }
             let name = username(&v)?;
             let pass = new_pass(&v, "password")?;
+            let code = if !first && (workspace || v.get("invite").is_some()) {
+                Some(digest(string(&v, "invite", 128)?))
+            } else {
+                None
+            };
             if !first {
-                let d = digest(string(&v, "invite", 128)?);
+                let check = code.clone();
                 app.db
-                    .call(move |tx| {
-                        tx.query_row(
-                            "SELECT 1 FROM invites WHERE digest=? AND expires_at>?",
-                            params![d, now()],
-                            |_| Ok(()),
-                        )
-                        .optional()?
-                        .ok_or_else(Error::auth)
-                    })
+                    .call(move |tx| signup_allowed(tx, workspace, check.as_deref()))
                     .await?;
             }
             let hash = app.guards.password(pass, None).await?;
             app.db.call(move|tx|{
-                if first && tx.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?{return Err(Error::forbidden());}
+                if first {
+                    if tx.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?{return Err(Error::forbidden());}
+                } else {
+                    signup_allowed(tx,workspace,code.as_deref())?;
+                }
                 tx.execute("INSERT INTO users(username,password_hash,display_name,created_at) VALUES(?,?,?,?)",params![name,hash,name,now()])?;
                 let a=human(tx.last_insert_rowid(),name);
                 let mut project=None;
                 let w=if first{
+                    tx.execute("INSERT INTO instance(id,admin_id) VALUES(1,?)",[a.user_id])?;
                     let ws=access::create_workspace(tx,&a,v["workspace"].as_str().unwrap_or("Workspace"))?;
                     let p=access::create_project(tx,&a,ws,&json!({"name":v["project"].as_str().unwrap_or("First project"),"key":v["key"].as_str().unwrap_or("TEN")}))?;
                     project=Some(p["id"].clone());
-                    ws
-                }else{join(tx,string(&v,"invite",128)?,&a)?};
+                    Some(ws)
+                }else if workspace{
+                    Some(join(tx,string(&v,"invite",128)?,&a)?)
+                }else{
+                    if let Some(d)=code {
+                        tx.execute("DELETE FROM registration_invites WHERE digest=?",[d])?;
+                    }
+                    audit(tx,&a,None,"register",a.user_id)?;
+                    None
+                };
                 let (mut body,session)=session(tx,&a)?;
                 body["workspace_id"]=json!(w); body["project_id"]=json!(project);
                 body["recovery_code"]=json!(recovery(tx,a.user_id)?);
@@ -555,6 +632,7 @@ fn invalidate(tx: &Transaction, u: i64, hash: &str) -> Result<()> {
         [now(), u],
     )?;
     tx.execute("DELETE FROM invites WHERE created_by=?", [u])?;
+    tx.execute("DELETE FROM registration_invites WHERE created_by=?", [u])?;
     Ok(())
 }
 fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> Result<Reply> {
@@ -564,12 +642,40 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
             tx.execute("DELETE FROM sessions WHERE digest=?", [digest(&c.secret)])?;
             return Ok((json!({"ok":true}), Some(String::new())));
         }
+        "list_avatars" => crate::avatar::directory(tx, u)?,
         "update_profile" => {
+            if let Some(nav) = v.get("navigation") {
+                // Ordered tab names, prefixed with a minus when hidden.
+                let entries = nav
+                    .as_array()
+                    .filter(|a| a.len() <= 64)
+                    .ok_or_else(|| Error::bad("Invalid navigation"))?;
+                let mut seen = std::collections::HashSet::new();
+                for entry in entries {
+                    let key = entry.as_str().unwrap_or_default();
+                    let key = key.strip_prefix('-').unwrap_or(key);
+                    if key.is_empty()
+                        || key.len() > 40
+                        || !key.bytes().all(|b| b.is_ascii_lowercase())
+                        || !seen.insert(key)
+                    {
+                        return Err(Error::bad("Invalid navigation tab"));
+                    }
+                }
+                tx.execute(
+                    "UPDATE users SET navigation=? WHERE id=?",
+                    params![nav.to_string(), u],
+                )?;
+            }
+            if let Some(photo) = v.get("photo") {
+                crate::avatar::update(tx, u, photo)?;
+            }
             for (field, max) in [
                 ("display_name", 80),
                 ("theme", 60),
                 ("locale", 2),
                 ("density", 20),
+                ("snow", 4),
                 ("avatar", 128),
             ] {
                 if let Some(x) = v.get(field) {
@@ -581,7 +687,8 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
                                 && !s.chars().any(char::is_control)
                         })
                         .ok_or_else(|| Error::bad("Invalid profile field"))?;
-                    if (field == "locale" && !matches!(s, "en" | "ru"))
+                    if (field == "locale" && !matches!(s, "en" | "ru" | "ja"))
+                        || (field == "snow" && !matches!(s, "auto" | "on" | "off"))
                         || (field == "density" && !matches!(s, "compact" | "comfortable"))
                     {
                         return Err(Error::bad("Invalid preference"));
@@ -606,6 +713,25 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
             let items=s.query_map([u],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"label":r.get::<_,String>(1)?,"mode":r.get::<_,String>(2)?,"created_at":r.get::<_,i64>(3)?,"last_used":r.get::<_,Option<i64>>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
             json!({"items":items})
         }
+        "list_users" => {
+            instance_admin(tx, u)?;
+            let cursor = v.get("cursor").and_then(Value::as_i64).unwrap_or_default();
+            let mut users=tx.prepare("SELECT id,username,display_name,created_at FROM users WHERE id>? ORDER BY id LIMIT 51")?;
+            let mut items=users.query_map([cursor],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"username":r.get::<_,String>(1)?,"display_name":r.get::<_,String>(2)?,"created_at":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let next = if items.len() > 50 {
+                items.pop();
+                items[49]["id"].clone()
+            } else {
+                Value::Null
+            };
+            let mut codes=tx.prepare("SELECT id,expires_at FROM registration_invites WHERE expires_at>? ORDER BY id DESC LIMIT 100")?;
+            let invites = codes
+                .query_map([now()], |r| {
+                    Ok(json!({"id":r.get::<_,i64>(0)?,"expires_at":r.get::<_,i64>(1)?}))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            json!({"items":items,"next_cursor":next,"invites":invites,"registration_open":registration_open(tx)?})
+        }
         "list_invites" => {
             let w = id(v, "workspace_id")?;
             access::admin(tx, a, w)?;
@@ -628,6 +754,37 @@ fn manage(
     let mut target = u;
     let mut workspace = None;
     let response = match op {
+        "set_registration" => {
+            instance_admin(tx, u)?;
+            let open = v["registration_open"]
+                .as_bool()
+                .ok_or_else(|| Error::bad("Expected registration_open"))?;
+            tx.execute("UPDATE instance SET registration_open=?", [open])?;
+            json!({"registration_open":open})
+        }
+        "create_registration_invite" => {
+            instance_admin(tx, u)?;
+            let invite = format!("reg_{}", secret());
+            let until = now() + 48 * 3600;
+            tx.execute(
+                "DELETE FROM registration_invites WHERE expires_at<=?",
+                [now()],
+            )?;
+            tx.execute(
+                "INSERT INTO registration_invites(created_by,digest,expires_at) VALUES(?,?,?)",
+                params![u, digest(&invite), until],
+            )?;
+            target = tx.last_insert_rowid();
+            json!({"invite":invite,"id":target,"expires_at":until})
+        }
+        "revoke_registration_invite" => {
+            instance_admin(tx, u)?;
+            target = id(v, "invite_id")?;
+            if tx.execute("DELETE FROM registration_invites WHERE id=?", [target])? != 1 {
+                return Err(Error::forbidden());
+            }
+            json!({"ok":true})
+        }
         "create_invite" | "revoke_invite" => {
             let w = id(v, "workspace_id")?;
             workspace = Some(w);

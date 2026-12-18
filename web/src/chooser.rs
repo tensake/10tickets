@@ -52,10 +52,10 @@ pub fn reference(
             <span>{label}</span>
             <input type="hidden" name=key prop:value=move ||selected.with(|s|s.keys().map(ToString::to_string).collect::<Vec<_>>().join(","))/>
             {move ||selected.get().into_iter().map(|(id,name)|view!{
-                <div class="spread"><span>{name}</span>{action(c.t("Remove","Убрать"),move ||selected.update(|s|{s.remove(&id);} ))}</div>
+                <div class="spread"><span>{name}</span>{icon_action("close",c.t("Remove","Убрать"),move ||selected.update(|s|{s.remove(&id);} ))}</div>
             }).collect_view()}
             <button type="button" class="choose" aria-expanded=move ||open.get().to_string() on:click=move |_|open.update(|v|*v = !*v)>
-                {move ||if open.get(){c.t("Close choices","Закрыть")}else if docs{c.t("Choose document","Выбрать документ")}else{c.t("Choose ticket","Выбрать задачу")}}
+                {icon("search")}{move ||if open.get(){c.t("Close choices","Закрыть")}else if docs{c.t("Choose document","Выбрать документ")}else{c.t("Choose ticket","Выбрать задачу")}}
             </button>
             {move ||open.get().then(||view!{
                 <input class="ak-input" aria-label=label placeholder=c.t("Search by name…","Поиск по названию…") value=term.get_untracked()
@@ -86,7 +86,7 @@ pub fn reference(
                                     selected.update(|s|{if !multiple{s.clear();}s.insert(id,name.clone());});
                                     c.dirty.set(true);
                                     if !multiple{open.set(false);}
-                                }>{text}</button>}
+                                }>{icon("plus")}{text}</button>}
                             }).collect_view()}
                         </div>}.into_any()
                     })

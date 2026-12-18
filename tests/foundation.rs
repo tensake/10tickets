@@ -256,6 +256,20 @@ async fn access_rechecked_for_bearers_and_last_owner_guard() {
         .await;
     bot.call(&app, "get_project", json!({"project_id":3}), 403)
         .await;
+    let access = json!({"workspace_id":1,"project_id":2});
+    bot.call(&app, "list_members", access.clone(), 403).await;
+    owner
+        .call(
+            &app,
+            "list_members",
+            json!({"workspace_id":1,"project_id":3}),
+            403,
+        )
+        .await;
+    assert_eq!(
+        owner.call(&app, "list_members", access.clone(), 200).await["items"][1]["project_access"],
+        false
+    );
     owner
         .call(
             &app,
@@ -264,6 +278,10 @@ async fn access_rechecked_for_bearers_and_last_owner_guard() {
             200,
         )
         .await;
+    assert_eq!(
+        owner.call(&app, "list_members", access, 200).await["items"][1]["project_access"],
+        true
+    );
     let args = json!({"project_id":2,"title":"Measured","idempotency_key":"create-a"});
     let write = bot.call(&app, "create_ticket", args.clone(), 200).await;
     assert_eq!(
@@ -864,4 +882,237 @@ async fn project_transfer_preserves_visibility_and_requires_current_authority() 
         .await;
     assert_eq!(history["items"][1]["actor"]["username"], "first");
     assert_eq!(history["items"][1]["snapshot"]["owner_id"], second_id);
+}
+
+#[tokio::test]
+async fn avatar_and_navigation_are_scoped_to_their_owner() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let tmp = tempfile::tempdir().unwrap();
+    let app = make(&tmp, Some(KEY));
+    let mut owner = User::default();
+    owner.bootstrap(&app, KEY).await;
+    let invite = owner
+        .call(
+            &app,
+            "create_invite",
+            json!({"workspace_id":1,"role":"member","password":PASSWORD}),
+            200,
+        )
+        .await;
+    let mut member = User::default();
+    member
+        .call(
+            &app,
+            "accept_invite",
+            json!({"username":"alex","password":PASSWORD,"invite":invite["invite"]}),
+            200,
+        )
+        .await;
+    let mut picture = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut picture)
+        .encode_image(&image::RgbImage::new(8, 8))
+        .unwrap();
+    picture.extend_from_slice(b"metadata removed");
+    let nav = json!(["board", "home", "-discussion"]);
+    owner
+        .call(
+            &app,
+            "update_profile",
+            json!({"photo":STANDARD.encode(&picture),"navigation":nav,"snow":"off"}),
+            200,
+        )
+        .await;
+    owner
+        .call(
+            &app,
+            "update_profile",
+            json!({"navigation":["home","-home"]}),
+            400,
+        )
+        .await;
+    owner
+        .call(
+            &app,
+            "update_profile",
+            json!({"navigation":[],"photo":STANDARD.encode("<svg/>")}),
+            400,
+        )
+        .await;
+    let profile = owner.call(&app, "me", json!({}), 200).await;
+    assert_eq!(profile["user"]["navigation"], nav);
+    assert_eq!(profile["user"]["snow"], "off");
+    assert_eq!(
+        member.call(&app, "me", json!({}), 200).await["user"]["snow"],
+        "auto"
+    );
+    owner
+        .call(&app, "update_profile", json!({"snow":"yes"}), 400)
+        .await;
+    assert_eq!(profile["user"]["has_photo"], true);
+    assert_eq!(
+        member.call(&app, "me", json!({}), 200).await["user"]["navigation"],
+        json!([])
+    );
+    assert_eq!(
+        member.call(&app, "list_avatars", json!({}), 200).await["1"],
+        1
+    );
+    let photo = |cookie: &str| {
+        app.clone().oneshot(
+            Request::get("/api/v1/avatar/1")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    assert_eq!(photo("").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    let response = photo(&member.cookie).await.unwrap();
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    assert!(!body.ends_with(b"metadata removed"));
+    assert_eq!(image::load_from_memory(&body).unwrap().width(), 8);
+    owner
+        .call(
+            &app,
+            "remove_member",
+            json!({"workspace_id":1,"user_id":2,"password":PASSWORD}),
+            200,
+        )
+        .await;
+    assert_eq!(
+        photo(&member.cookie).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        member.call(&app, "list_avatars", json!({}), 200).await,
+        json!({})
+    );
+    owner
+        .call(&app, "update_profile", json!({"photo":null}), 200)
+        .await;
+    assert_eq!(
+        photo(&owner.cookie).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn instance_registration_is_separate_from_workspace_access() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = make(&tmp, Some(KEY));
+    let mut owner = User::default();
+    let mut guest = User::default();
+    let account = json!({"username":"guest","password":PASSWORD});
+    guest.call(&app, "register", account.clone(), 403).await;
+    assert_eq!(
+        owner.bootstrap(&app, KEY).await["user"]["instance_admin"],
+        true
+    );
+    assert_eq!(
+        guest.call(&app, "me", json!({}), 200).await["registration_open"],
+        false
+    );
+    guest.call(&app, "register", account.clone(), 403).await;
+    let auth = json!({"password":PASSWORD});
+    let revoked = owner
+        .call(&app, "create_registration_invite", auth.clone(), 200)
+        .await;
+    owner
+        .call(
+            &app,
+            "revoke_registration_invite",
+            json!({"password":PASSWORD,"invite_id":revoked["id"]}),
+            200,
+        )
+        .await;
+    let mut signup = account.clone();
+    signup["invite"] = revoked["invite"].clone();
+    guest.call(&app, "register", signup.clone(), 401).await;
+    let code = owner
+        .call(&app, "create_registration_invite", auth.clone(), 200)
+        .await;
+    signup["invite"] = code["invite"].clone();
+    let reply = guest.call(&app, "register", signup.clone(), 200).await;
+    assert_eq!(reply["user"]["instance_admin"], false);
+    assert!(reply["workspace_id"].is_null());
+    assert_eq!(
+        guest.call(&app, "list_workspaces", json!({}), 200).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        guest
+            .call(&app, "update_profile", json!({"locale":"ja"}), 200)
+            .await["user"]["locale"],
+        "ja"
+    );
+    let mut next = User::default();
+    signup["username"] = json!("another");
+    next.call(&app, "register", signup.clone(), 401).await;
+    let ws = guest
+        .call(&app, "create_workspace", json!({"name":"Other"}), 200)
+        .await;
+    guest
+        .call(
+            &app,
+            "create_project",
+            json!({"workspace_id":ws["id"],"key":"EX","name":"Example"}),
+            200,
+        )
+        .await;
+    guest.call(&app, "list_users", json!({}), 403).await;
+    guest
+        .call(&app, "create_registration_invite", auth.clone(), 403)
+        .await;
+    let open = json!({"password":PASSWORD,"registration_open":true});
+    guest
+        .call(&app, "set_registration", open.clone(), 403)
+        .await;
+    let invite = guest
+        .call(
+            &app,
+            "create_invite",
+            json!({"workspace_id":ws["id"],"password":PASSWORD}),
+            200,
+        )
+        .await;
+    signup["invite"] = invite["invite"].clone();
+    next.call(&app, "accept_invite", signup, 401).await;
+    owner.call(&app, "set_registration", open, 200).await;
+    assert_eq!(
+        next.call(&app, "me", json!({}), 200).await["registration_open"],
+        true
+    );
+    next.call(
+        &app,
+        "register",
+        json!({"username":"another","password":PASSWORD}),
+        200,
+    )
+    .await;
+    owner
+        .call(
+            &app,
+            "set_registration",
+            json!({"password":PASSWORD,"registration_open":false}),
+            200,
+        )
+        .await;
+    next.call(
+        &app,
+        "join_workspace",
+        json!({"invite":invite["invite"]}),
+        200,
+    )
+    .await;
+    let users = owner.call(&app, "list_users", json!({}), 200).await;
+    assert_eq!(users["items"].as_array().unwrap().len(), 3);
+    assert_eq!(users["invites"], json!([]));
+    User::default()
+        .call(
+            &app,
+            "register",
+            json!({"username":"closed","password":PASSWORD}),
+            403,
+        )
+        .await;
 }

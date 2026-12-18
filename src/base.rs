@@ -206,6 +206,10 @@ impl Database {
             collab::FILES_SCHEMA,
             collab::HOOKS_SCHEMA,
             include_str!("../migrations/006_workflow_revision.sql"),
+            include_str!("../migrations/007_preferences.sql"),
+            include_str!("../migrations/008_instance.sql"),
+            include_str!("../migrations/009_workspace.sql"),
+            include_str!("../migrations/010_snow.sql"),
         ];
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize;
@@ -336,11 +340,17 @@ fn dispatch(tx: &Transaction, a: &Actor, op: &str, args: &Value) -> Result<Value
     }
     // These create new scopes. Never bind their receipt to an unrelated
     // already-visible project or permit replay there.
-    if matches!(op, "create_workspace" | "create_project")
-        && (args.get("project_id").is_some() || args.get("idempotency_key").is_some())
+    if matches!(
+        op,
+        "create_workspace"
+            | "create_project"
+            | "create_idea"
+            | "update_idea"
+            | "mark_all_notifications_read"
+    ) && (args.get("project_id").is_some() || args.get("idempotency_key").is_some())
     {
         return Err(Error::bad(
-            "Creation requires no project_id or idempotency_key",
+            "This operation takes no project_id or idempotency_key",
         ));
     }
     if op == "get_changes" {

@@ -29,7 +29,7 @@ const fn write(name: &'static str, description: &'static str, fields: &'static s
 }
 
 const TICKET_FIELDS: &str = "description? type? status? priority? assignee_id? parent_id? milestone_id? due_at? estimate? labels? criteria? links?";
-const FILTERS: &str = "project_id cursor? limit? status? category? type? priority? assignee_id? label? skill? max_minutes? milestone_id? parent_id? q? archived? available? blocked? sort?";
+const FILTERS: &str = "project_id cursor? limit? status? category? type? priority? assignee_id? label? skill? max_minutes? milestone_id? parent_id? q? archived? available? blocked? mine? exclude_done? claimed? current? sort?";
 const EDIT: &str = "ticket_id expected_revision claim_id?";
 const REPORT: &str = "ticket_id claim_id text links? evidence? criteria?";
 const FINISH: &str = "ticket_id claim_id expected_revision text? links? evidence? criteria?";
@@ -53,9 +53,29 @@ pub(super) const TOOLS: &[Spec] = &[
         "workspace_id? cursor? limit?",
     ),
     read(
+        "list_ideas",
+        "List workspace-wide ideas visible to every member.",
+        "workspace_id archived? cursor? limit?",
+    ),
+    write(
+        "create_idea",
+        "Share a proposal with every member of this workspace.",
+        "workspace_id title description?",
+    ),
+    write(
+        "update_idea",
+        "Edit or archive your idea. Workspace admins can moderate.",
+        "workspace_id idea_id expected_revision title? description? archived?",
+    ),
+    write(
+        "mark_all_notifications_read",
+        "Clear your unread alerts across visible projects, optionally excluding Inbox.",
+        "exclude_inbox? exclude_docs_and_discussions?",
+    ),
+    read(
         "list_members",
-        "Current human members and their roles.",
-        "workspace_id cursor? limit?",
+        "Workspace members and roles. Admins may include project_id to see effective access.",
+        "workspace_id project_id? cursor? limit?",
     ),
     read(
         "get_project",
@@ -100,7 +120,7 @@ pub(super) const TOOLS: &[Spec] = &[
     read(
         "search",
         "Search visible content, optionally by project and kind.",
-        "query project_id? kind? cursor? limit?",
+        "query project_id? kind? cursor? limit? exclude_inbox? exclude_docs_and_discussions?",
     ),
     read(
         "list_inbox",
@@ -131,12 +151,12 @@ pub(super) const TOOLS: &[Spec] = &[
     write("restore_inbox_item", "Recover a source from trash.", ITEM),
     write(
         "process_inbox_item",
-        "Commit one atomic batch against the claimed revision. Supply create, update or link. Use local ref names or ticket IDs for dependencies. Retry with identical arguments.",
-        "project_id inbox_id claim_id expected_revision idempotency_key create? update? link? dependencies? notes?",
+        "Commit one atomic batch against the claimed revision. Supply create, update, link or ideas. Idea titles are visible to the whole workspace. Use local ref names or ticket IDs for dependencies. Retry with identical arguments.",
+        "project_id inbox_id claim_id expected_revision idempotency_key create? update? link? dependencies? notes? ideas?",
     ),
     read(
         "list_tickets",
-        "Page through project tickets; filter on type Idea for deferred ideas.",
+        "Page through project tickets. Workspace proposals use list_ideas.",
         FILTERS,
     ),
     read(
@@ -314,7 +334,7 @@ pub(super) const TOOLS: &[Spec] = &[
     read(
         "list_notifications",
         "List your notifications without marking them read.",
-        "project_id? unread_only? limit? cursor?",
+        "project_id? unread_only? limit? cursor? exclude_inbox? exclude_docs_and_discussions?",
     ),
     write(
         "mark_notification_read",
@@ -377,7 +397,15 @@ impl Spec {
             "find_available_work" => "files?",
             _ => "",
         };
-        let retry = if self.write && !matches!(self.name, "create_workspace" | "create_project") {
+        let retry = if self.write
+            && !matches!(
+                self.name,
+                "create_workspace"
+                    | "create_project"
+                    | "create_idea"
+                    | "update_idea"
+                    | "mark_all_notifications_read"
+            ) {
             "project_id? idempotency_key?"
         } else {
             ""
@@ -498,14 +526,28 @@ fn kind(name: &str) -> Kind {
         "claim_id" => Kind::Text,
         "export" => Kind::Record(Shape(["project_id head part after", "", ""])),
         "head" | "part" | "after" => Kind::Number,
-        "granted" => Kind::Boolean,
+        "registration_open" | "granted" => Kind::Boolean,
         "assignee_id" | "parent_id" | "milestone_id" | "due_at" | "estimate" => Kind::Clearable,
         "max_minutes" | "max_bytes" | "position" | "priority" | "cursor" | "limit"
         | "expected_revision" | "revision" | "ttl_seconds" => Kind::Number,
         n if n.ends_with("_id") => Kind::Number,
-        "blocked" | "initial" | "active" | "archived" | "available" | "met" | "private"
-        | "remove" | "takeover" | "unread_only" => Kind::Boolean,
-        "transitions" | "fields" | "files" | "labels" | "links" => Kind::Texts,
+        "mine"
+        | "claimed"
+        | "current"
+        | "blocked"
+        | "initial"
+        | "active"
+        | "archived"
+        | "available"
+        | "met"
+        | "private"
+        | "remove"
+        | "takeover"
+        | "unread_only"
+        | "exclude_inbox"
+        | "exclude_docs_and_discussions"
+        | "exclude_done" => Kind::Boolean,
+        "ideas" | "transitions" | "fields" | "files" | "labels" | "links" => Kind::Texts,
         "criteria" => Kind::Criteria,
         "link" => Kind::Numbers,
         "create" => Kind::Records(Shape(["title ref?", TICKET_FIELDS, ""])),

@@ -1,0 +1,172 @@
+/* Shared board/list view chooser. Keep the browser's native filter controls. */
+.tickets .toolbar .switch {
+    align-self: center;
+    border: 0;
+    padding: .2rem;
+    gap: .15rem;
+    background: var(--raised);
+    border-radius: calc(var(--ak-radius) + .2rem);
+}
+.tickets .toolbar .switch button {
+    min-block-size: 2.125rem;
+    padding: .3rem .75rem;
+    border: 0;
+    border-radius: var(--ak-radius);
+    font-size: .875rem;
+}
+.tickets .toolbar .switch button:hover { background: var(--ak-subtle); color: var(--ink); }
+.tickets .toolbar .switch button[aria-pressed=true] { background: var(--tint); color: var(--ak-accent); }
+.tickets .toolbar .switch .icon, .tickets .mobile-filters .icon { width: 1.05rem; height: 1.05rem; }
+.tickets .toolbar:has(.switch) .filters .ak-input {
+    background: var(--raised);
+    border: 0;
+    min-block-size: 2.5rem;
+    border-radius: var(--ak-radius);
+}
+/* Allow room for the longer translated status and sort labels. */
+.tickets .toolbar:has(.switch) .filters:lang(ru) select { min-width: min(100%, 9.25rem); }
+@container (min-width: 42rem) {
+    .tickets .toolbar:has(.switch) .filters:lang(ru) input[name=label] { min-width: 4.5rem; }
+}
+@container (max-width: 25rem) {
+    .tickets .toolbar:has(.switch) .filters:lang(ru) :is(select, input[type=search]) { flex-basis: 100%; }
+}
+.tickets .toolbar:has(.switch) .filters .ak-button {
+    --ak-button-bg: var(--tint);
+    --ak-button-border: transparent;
+    min-block-size: 2.5rem;
+}
+
+/* Fit complete lanes in the desk, including when the rail changes width.
+   On phones, leave a glimpse of the next status to signal horizontal scroll. */
+.tickets #board {
+    --lane-gap: calc(var(--gap) * .7);
+    --lanes: 2;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(calc((100% + var(--lane-gap)) / var(--lanes) - var(--lane-gap)), 1fr);
+    gap: var(--lane-gap);
+    overflow: auto;
+    max-block-size: max(20rem, calc(100dvh - 16.5rem));
+    padding-block-end: .7rem;
+    scroll-snap-type: x proximity;
+    scroll-padding-block-start: 4rem;
+    scrollbar-color: var(--ak-border) transparent;
+    scrollbar-width: thin;
+}
+@container (min-width: 48rem) { .tickets #board { --lanes: 3; } }
+@container (min-width: 63rem) { .tickets #board { --lanes: 4; } }
+@container (min-width: 79rem) { .tickets #board { --lanes: 5; } }
+@container (min-width: 94rem) { .tickets #board { --lanes: 6; } }
+@container (min-width: 110rem) { .tickets #board { --lanes: 7; } }
+@container (max-width: 32rem) {
+    .tickets #board { grid-auto-columns: min(89%, 22rem); }
+    .tickets .toolbar .switch button { padding-inline: .42rem; gap: .25rem; }
+}
+#board .lane {
+    --lane-bg: var(--raised);
+    min-block-size: clamp(13rem, 42dvh, 26rem);
+    padding: 0 calc(var(--lane-gap) * .65) calc(var(--lane-gap) * .65);
+    border-radius: calc(var(--ak-radius) + .4rem);
+    background: var(--lane-bg);
+    scroll-snap-align: start;
+}
+#board .lane.over { --lane-bg: color-mix(in srgb, var(--ak-accent) 23%, var(--raised)); }
+#board .lane h2 {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-block-size: calc(var(--gap) * 2.6);
+    padding: .65rem .4rem;
+    font-size: .92rem;
+    background: var(--lane-bg);
+    border-radius: var(--ak-radius);
+}
+#board h2 svg { color: var(--dot, var(--dim)); flex: none; }
+#board h2 small {
+    margin-inline-start: auto;
+    font-size: .75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    min-inline-size: 1.5rem;
+    padding: .1rem .33rem;
+    border-radius: .45rem;
+    background: var(--ak-subtle);
+}
+#board .card {
+    display: block;
+    margin-block-end: calc(var(--lane-gap) * .65);
+    border-radius: var(--ak-radius);
+    color: var(--ink);
+    background: var(--ak-subtle);
+    text-decoration: none;
+}
+#board .card:hover, #board .card:focus-visible {
+    background: color-mix(in srgb, var(--ak-accent) 11%, var(--ak-subtle));
+}
+#board .card article {
+    display: grid;
+    gap: calc(var(--gap) * .4);
+    padding: calc(var(--gap) * .72);
+}
+#board .card h3 { font-size: 1em; line-height: 1.36; font-weight: 610; }
+#board :is(.card-meta,.card-info,.lease) { display: flex; align-items: center; flex-wrap: wrap; gap: .34rem; }
+#board .card-meta { justify-content: space-between; }
+#board .card-meta code { color: var(--dim); font-size: .76rem; }
+#board .card-info small { font-size: .79rem; margin-inline-end: .25rem; }
+#board .card-info .ak-badge {
+    --ak-badge-bg: var(--raised);
+    --ak-badge-radius: .35rem;
+    min-block-size: 1.25rem;
+    font-size: .75rem;
+    font-weight: 520;
+}
+#board .lease { font-size: .8rem; }
+#board .priority { display: inline-flex; align-items: center; gap: .32rem; font-size: .75rem; }
+#board .priority::before {
+    content: "";
+    inline-size: .75rem;
+    block-size: .7rem;
+    background: currentColor;
+    clip-path: polygon(0 72%, 100% 72%, 100% 90%, 0 90%);
+}
+#board .priority[data-level="1"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%); }
+#board .priority[data-level="2"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%,38% 100%,38% 32%,62% 32%,62% 100%); }
+#board .priority[data-level="3"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%,38% 100%,38% 32%,62% 32%,62% 100%,76% 100%,76% 0,100% 0,100% 100%); }
+#board .priority[data-level="4"]::before { content: "!"; background: none; clip-path: none; font-weight: 800; line-height: .95; text-align: center; }
+#board .add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .3rem;
+    min-block-size: 2.45rem;
+    padding: .35rem;
+    border-radius: var(--ak-radius);
+    text-decoration: none;
+    color: var(--dim);
+    font-size: .86rem;
+    font-weight: 550;
+}
+#board .add .icon { width: 1.05rem; height: 1.05rem; }
+#board .add:hover, #board .add:focus-visible { color: var(--ak-accent); background: var(--tint); }
+
+.tickets .toolbar .switch button { background: transparent; transition: background .16s, color .16s; }
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+    .tickets [data-ticket] { view-transition-class: ticket; }
+    ::view-transition-group(.ticket) {
+        animation-duration: 380ms;
+        animation-timing-function: cubic-bezier(.2,.75,.2,1);
+    }
+    ::view-transition-old(.ticket), ::view-transition-new(.ticket) {
+        height: 100%;
+        object-fit: none;
+        object-position: top left;
+        overflow: clip;
+    }
+}

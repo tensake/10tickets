@@ -8,6 +8,13 @@ struct Fixture {
 
 impl Fixture {
     fn setup() -> Self {
+        let f = Self::legacy();
+        f.conn
+            .execute_batch(include_str!("../../migrations/009_workspace.sql"))
+            .unwrap();
+        f
+    }
+    fn legacy() -> Self {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")
             .unwrap();
@@ -451,4 +458,218 @@ fn filtered_ready_work_and_paged_reports() {
     );
     assert_eq!(more["items"][0]["text"], "one");
     assert_eq!(more["next_cursor"], Value::Null);
+}
+
+#[test]
+fn personal_work_and_dashboard_are_project_scoped() {
+    let mut f = Fixture::setup();
+    f.ready("Created");
+    f.actor = Actor {
+        user_id: 2,
+        username: "alex".into(),
+        token_id: None,
+        badge: None,
+        writable: true,
+    };
+    let other = f.ready("Claimable");
+    f.ready("Unrelated");
+    f.ok(
+        "create_ticket",
+        json!({"project_id":1,"title":"Assigned","assignee_id":1}),
+    );
+    f.ok(
+        "create_ticket",
+        json!({"project_id":1,"title":"Idea","type":"Idea"}),
+    );
+    f.err("get_dashboard", json!({"project_id":2}), "forbidden");
+    f.actor.user_id = 1;
+    f.actor.username = "tensake".into();
+    let lease = f.ok("claim_ticket", json!({"ticket_id":other}));
+    let mine = json!({"project_id":1,"mine":true});
+    let work = f.ok("list_tickets", mine.clone());
+    assert_eq!(work["items"].as_array().unwrap().len(), 3);
+    assert_eq!(work["items"][1]["id"], other);
+    assert_eq!(
+        f.ok(
+            "list_tickets",
+            json!({"project_id":1,"mine":true,"claimed":true})
+        )["items"][0]["id"],
+        other
+    );
+    assert_eq!(
+        f.ok("list_tickets", json!({"project_id":1,"current":true}))["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    f.ok(
+        "release_ticket",
+        json!({"ticket_id":other,"claim_id":lease["claim_id"]}),
+    );
+    assert_eq!(
+        f.ok("list_tickets", mine)["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let dashboard = f.ok("get_dashboard", json!({"project_id":1}));
+    assert_eq!(dashboard["days"][13], 5);
+    assert_eq!(dashboard["items"][0]["title"], "TEN-2");
+    assert!(
+        !dashboard
+            .to_string()
+            .contains(lease["claim_id"].as_str().unwrap())
+    );
+}
+
+#[test]
+fn workspace_ideas_do_not_require_a_project_or_expose_private_tickets() {
+    let mut f = Fixture::setup();
+    f.conn
+        .execute_batch(
+            "INSERT INTO workspaces(id,name,created_at) VALUES(3,'Empty',0);
+        INSERT INTO members VALUES(3,1,'owner'),(3,2,'member');",
+        )
+        .unwrap();
+    let idea = f.ok(
+        "create_idea",
+        json!({"workspace_id":3,"title":"Workspace proposal","description":"For everyone here"}),
+    );
+    f.actor.user_id = 2;
+    f.actor.username = "alex".into();
+    f.actor.token_id = None;
+    f.actor.badge = None;
+    assert_eq!(
+        f.ok("list_ideas", json!({"workspace_id":3}))["items"][0]["id"],
+        idea["id"]
+    );
+    f.err("list_ideas", json!({"workspace_id":2}), "forbidden");
+    f.err(
+        "update_idea",
+        json!({"workspace_id":3,"idea_id":idea["id"],"expected_revision":1,"archived":true}),
+        "forbidden",
+    );
+    f.conn
+        .execute(
+            "UPDATE members SET role='viewer' WHERE user_id=2 AND workspace_id=3",
+            [],
+        )
+        .unwrap();
+    f.err(
+        "create_idea",
+        json!({"workspace_id":3,"title":"Read only"}),
+        "forbidden",
+    );
+    assert_eq!(
+        f.ok("list_ideas", json!({"workspace_id":3}))["items"][0]["description"],
+        "For everyone here"
+    );
+    assert_eq!(
+        f.ok("list_workspace_tickets", json!({"workspace_id":3}))["items"],
+        json!([])
+    );
+    let t = f.ready("Private after change");
+    assert_eq!(
+        f.ok("list_workspace_tickets", json!({"workspace_id":1}))["items"][0]["id"],
+        t
+    );
+    f.conn
+        .execute("UPDATE projects SET private=1 WHERE id=1", [])
+        .unwrap();
+    for op in [
+        "list_workspace_tickets",
+        "get_workspace_dashboard",
+        "list_workspace_inbox",
+        "list_workspace_documents",
+        "list_workspace_discussions",
+    ] {
+        assert_eq!(f.ok(op, json!({"workspace_id":1}))["items"], json!([]));
+    }
+    assert_eq!(
+        f.ok("get_workspace_states", json!({"workspace_id":1}))["states"],
+        json!([])
+    );
+}
+
+#[test]
+fn idea_only_inbox_processing_is_atomic_and_creates_no_tickets() {
+    let mut f = Fixture::setup();
+    f.ok(
+        "create_inbox_item",
+        json!({"project_id":1,"text":"Private background"}),
+    );
+    let claim = f.ok("claim_inbox_item", json!({"inbox_id":1}));
+    let mut args = json!({"project_id":1,"inbox_id":1,"idempotency_key":"ideas","claim_id":claim["claim_id"],"expected_revision":claim["revision"],"ideas":["Visible title"],"notes":"x".repeat(8200)});
+    f.err("process_inbox_item", args.clone(), "validation");
+    assert_eq!(
+        f.ok("list_ideas", json!({"workspace_id":1}))["items"],
+        json!([])
+    );
+    args["notes"] = json!("Handled");
+    let result = f.ok("process_inbox_item", args);
+    assert_eq!(result["status"], "processed");
+    assert_eq!(result["linked_ticket_ids"], json!([]));
+    assert_eq!(
+        f.ok("list_workspace_tickets", json!({"workspace_id":1}))["items"],
+        json!([])
+    );
+    let rows = f.ok("list_ideas", json!({"workspace_id":1}));
+    assert_eq!(rows["items"][0]["title"], "Visible title");
+    assert_eq!(rows["items"][0]["description"], "");
+}
+
+#[test]
+fn workspace_upgrade_keeps_private_content_private_and_existing_read_state() {
+    let mut f = Fixture::legacy();
+    f.conn.execute_batch("UPDATE projects SET private=1 WHERE id=2;
+        INSERT INTO notifications(id,project_id,recipient_id,user_id,username,entity,entity_id,kind,created_at,read_at)
+        VALUES(12,1,2,1,'tensake','ticket',1,'mention',5,10);
+        INSERT INTO inbox(project_id,text,actor,created_at,updated_at)
+        VALUES(1,'Hello',json_object('username','tensake','user_id',1),12,12);").unwrap();
+    for pid in [1, 2] {
+        f.ok(
+            "create_ticket",
+            json!({"project_id":pid,"title":"Legacy proposal","type":"Idea"}),
+        );
+    }
+    f.conn
+        .execute_batch(include_str!("../../migrations/009_workspace.sql"))
+        .unwrap();
+    assert_eq!(
+        f.ok("list_ideas", json!({"workspace_id":1}))["items"][0]["title"],
+        "Legacy proposal"
+    );
+    assert_eq!(
+        f.ok("list_ideas", json!({"workspace_id":2}))["items"],
+        json!([])
+    );
+    assert_eq!(
+        f.ok("get_ticket", json!({"ticket_id":2}))["title"],
+        "Legacy proposal"
+    );
+    let mut q = f
+        .conn
+        .prepare("SELECT id,kind,recipient_id,read_at FROM notifications ORDER BY id")
+        .unwrap();
+    let notes = q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        notes,
+        vec![
+            (12, "mention".into(), 2, Some(10)),
+            (13, "inbox".into(), 2, None)
+        ]
+    );
 }

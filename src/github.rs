@@ -207,9 +207,7 @@ pub fn ticket_links(tx: &Transaction<'_>, ticket_id: i64) -> Result<Vec<Value>> 
          FROM github_links WHERE ticket_id=? ORDER BY updated_at DESC, id DESC LIMIT 32",
     ) {
         Ok(s) => s,
-        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg)))
-            if msg.contains("no such table") =>
-        {
+        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg))) if msg.contains("no such table") => {
             return Ok(vec![]);
         }
         Err(e) => return Err(e.into()),
@@ -245,8 +243,8 @@ pub fn extract_ticket_seqs(project_key: &str, text: &str) -> Vec<i64> {
     let mut seqs = BTreeSet::new();
     let mut i = 0;
     while i + kbytes.len() + 2 <= bytes.len() {
-        let boundary_before = i == 0
-            || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        let boundary_before =
+            i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
         if boundary_before
             && bytes[i..i + kbytes.len()]
                 .iter()
@@ -303,6 +301,7 @@ fn sanitize_github_url(url: &str) -> Option<String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upsert_link(
     tx: &Transaction<'_>,
     project_id: i64,
@@ -427,7 +426,8 @@ fn auto_transition_ticket(
             Ok(serde_json::from_str(&s).unwrap_or_else(|_| json!([])))
         },
     )?;
-    let who = json!({"user_id":actor.user_id,"username":actor.username,"token_id":null,"badge":"GitHub"});
+    let who =
+        json!({"user_id":actor.user_id,"username":actor.username,"token_id":null,"badge":"GitHub"});
     tx.execute(
         "INSERT INTO ticket_revisions(ticket_id,revision,actor,action,snapshot,created_at) VALUES(?,?,?,?,?,?)",
         params![ticket_id, new_rev, who.to_string(), "transition_ticket", snap.to_string(), stamp],
@@ -549,19 +549,8 @@ pub fn process_webhook(
                 };
                 if auto_link {
                     upsert_link(
-                        tx,
-                        project_id,
-                        ticket_id,
-                        "pr",
-                        repo_label,
-                        number,
-                        &ref_id,
-                        title,
-                        &url,
-                        state,
-                        branch,
-                        author,
-                        true,
+                        tx, project_id, ticket_id, "pr", repo_label, number, &ref_id, title, &url,
+                        state, branch, author, true,
                     )?;
                     linked += 1;
                 }
@@ -627,19 +616,8 @@ pub fn process_webhook(
                                 continue;
                             };
                             upsert_link(
-                                tx,
-                                project_id,
-                                ticket_id,
-                                "commit",
-                                repo_label,
-                                None,
-                                &short,
-                                title,
-                                &url,
-                                "pushed",
-                                branch,
-                                author,
-                                false,
+                                tx, project_id, ticket_id, "commit", repo_label, None, &short,
+                                title, &url, "pushed", branch, author, false,
                             )?;
                             linked += 1;
                         }
@@ -647,44 +625,31 @@ pub fn process_webhook(
                 }
             }
         }
-        "issues" => {
-            if auto_link {
-                let issue = &payload["issue"];
-                if let Some(url) = issue["html_url"].as_str().and_then(sanitize_github_url) {
-                    let number = issue["number"].as_i64();
-                    let title = issue["title"].as_str().unwrap_or("");
-                    let body_text = issue["body"].as_str().unwrap_or("");
-                    let state = issue["state"].as_str().unwrap_or("open");
-                    let author = issue["user"]["login"].as_str().unwrap_or("");
-                    let ref_id = number.map(|n| n.to_string()).unwrap_or_default();
-                    for seq in extract_ticket_seqs(&project_key, &format!("{title}\n{body_text}")) {
-                        let Some(ticket_id) = tx
-                            .query_row(
-                                "SELECT id FROM tickets WHERE project_id=? AND seq=?",
-                                [project_id, seq],
-                                |r| r.get::<_, i64>(0),
-                            )
-                            .optional()?
-                        else {
-                            continue;
-                        };
-                        upsert_link(
-                            tx,
-                            project_id,
-                            ticket_id,
-                            "issue",
-                            repo_label,
-                            number,
-                            &ref_id,
-                            title,
-                            &url,
-                            state,
-                            "",
-                            author,
-                            true,
-                        )?;
-                        linked += 1;
-                    }
+        "issues" if auto_link => {
+            let issue = &payload["issue"];
+            if let Some(url) = issue["html_url"].as_str().and_then(sanitize_github_url) {
+                let number = issue["number"].as_i64();
+                let title = issue["title"].as_str().unwrap_or("");
+                let body_text = issue["body"].as_str().unwrap_or("");
+                let state = issue["state"].as_str().unwrap_or("open");
+                let author = issue["user"]["login"].as_str().unwrap_or("");
+                let ref_id = number.map(|n| n.to_string()).unwrap_or_default();
+                for seq in extract_ticket_seqs(&project_key, &format!("{title}\n{body_text}")) {
+                    let Some(ticket_id) = tx
+                        .query_row(
+                            "SELECT id FROM tickets WHERE project_id=? AND seq=?",
+                            [project_id, seq],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .optional()?
+                    else {
+                        continue;
+                    };
+                    upsert_link(
+                        tx, project_id, ticket_id, "issue", repo_label, number, &ref_id, title,
+                        &url, state, "", author, true,
+                    )?;
+                    linked += 1;
                 }
             }
         }
@@ -786,10 +751,16 @@ mod tests {
     #[test]
     fn extract_keys_is_exact_and_case_insensitive() {
         assert_eq!(
-            extract_ticket_seqs("TENT", "Fixes tent-10 and TENT-2, ignores XTENT-3 and TENT-10a"),
+            extract_ticket_seqs(
+                "TENT",
+                "Fixes tent-10 and TENT-2, ignores XTENT-3 and TENT-10a"
+            ),
             vec![2, 10]
         );
-        assert_eq!(extract_ticket_seqs("TENT", "feat/tent-42-github-pr"), vec![42]);
+        assert_eq!(
+            extract_ticket_seqs("TENT", "feat/tent-42-github-pr"),
+            vec![42]
+        );
     }
 
     #[test]
@@ -859,9 +830,8 @@ mod tests {
         .unwrap();
         {
             let tx = conn.unchecked_transaction().unwrap();
-            let res =
-                process_webhook(&tx, pid, "pull_request", &sign(&secret, &opened), &opened)
-                    .unwrap();
+            let res = process_webhook(&tx, pid, "pull_request", &sign(&secret, &opened), &opened)
+                .unwrap();
             assert_eq!(res["linked"], 1);
             assert_eq!(res["transitioned"], 1);
             let ticket = domain::run(&tx, &owner, "get_ticket", &json!({"ticket_id": tid}))
@@ -896,9 +866,8 @@ mod tests {
         .unwrap();
         {
             let tx = conn.unchecked_transaction().unwrap();
-            let res =
-                process_webhook(&tx, pid, "pull_request", &sign(&secret, &merged), &merged)
-                    .unwrap();
+            let res = process_webhook(&tx, pid, "pull_request", &sign(&secret, &merged), &merged)
+                .unwrap();
             assert_eq!(res["linked"], 1);
             assert_eq!(res["transitioned"], 1);
             let ticket = domain::run(&tx, &owner, "get_ticket", &json!({"ticket_id": tid}))
@@ -923,12 +892,15 @@ mod tests {
         .unwrap();
         {
             let tx = conn.unchecked_transaction().unwrap();
-            let res =
-                process_webhook(&tx, pid, "push", &sign(&secret, &push), &push).unwrap();
+            let res = process_webhook(&tx, pid, "push", &sign(&secret, &push), &push).unwrap();
             assert_eq!(res["linked"], 1);
             let links = ticket_links(&tx, tid).unwrap();
             assert_eq!(links.len(), 2);
-            assert!(links.iter().any(|l| l["kind"] == "commit" && l["ref_id"] == "abcdef1"));
+            assert!(
+                links
+                    .iter()
+                    .any(|l| l["kind"] == "commit" && l["ref_id"] == "abcdef1")
+            );
             let _ = base::now();
             tx.commit().unwrap();
         }

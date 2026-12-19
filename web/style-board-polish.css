@@ -131,18 +131,37 @@
     font-weight: 520;
 }
 #board .lease { font-size: .8rem; }
-#board .priority { display: inline-flex; align-items: center; gap: .32rem; font-size: .75rem; }
-#board .priority::before {
+.tickets .priority { display: inline-flex; align-items: center; gap: .22rem; }
+#board .priority { font-size: .75rem; }
+.tickets .priority::before {
     content: "";
-    inline-size: .75rem;
-    block-size: .7rem;
+    flex: none;
+    inline-size: .56rem;
+    block-size: .68rem;
     background: currentColor;
     clip-path: polygon(0 72%, 100% 72%, 100% 90%, 0 90%);
 }
-#board .priority[data-level="1"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%); }
-#board .priority[data-level="2"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%,38% 100%,38% 32%,62% 32%,62% 100%); }
-#board .priority[data-level="3"]::before { clip-path: polygon(0 100%,0 60%,24% 60%,24% 100%,38% 100%,38% 32%,62% 32%,62% 100%,76% 100%,76% 0,100% 0,100% 100%); }
-#board .priority[data-level="4"]::before { content: "!"; background: none; clip-path: none; font-weight: 800; line-height: .95; text-align: center; }
+.tickets .priority[data-level="1"]::before {
+    inline-size: .2rem;
+    clip-path: polygon(0 100%, 0 56%, 100% 56%, 100% 100%);
+}
+.tickets .priority[data-level="2"]::before {
+    inline-size: .44rem;
+    clip-path: polygon(0 100%, 0 58%, 38% 58%, 38% 100%, 62% 100%, 62% 28%, 100% 28%, 100% 100%);
+}
+.tickets .priority[data-level="3"]::before {
+    inline-size: .68rem;
+    clip-path: polygon(0 100%, 0 60%, 24% 60%, 24% 100%, 38% 100%, 38% 32%, 62% 32%, 62% 100%, 76% 100%, 76% 0, 100% 0, 100% 100%);
+}
+.tickets .priority[data-level="4"]::before {
+    content: "!";
+    inline-size: auto;
+    block-size: auto;
+    background: none;
+    clip-path: none;
+    font-weight: 850;
+    line-height: 1;
+}
 #board .add {
     display: flex;
     align-items: center;

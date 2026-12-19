@@ -31,6 +31,7 @@ pub fn connect(c: Ctx) -> AnyView {
                 attr:id="connect-agent" attr:aria-haspopup="dialog">
                 {icon("agent")}<span class="agent-label">{title}</span>
                 <span class="agent-shine" aria-hidden="true"></span>
+                <span class="agent-horror" aria-hidden="true"></span>
                 <span class="agent-pop" aria-hidden="true">"☢️"</span>
             </Button>
         })}

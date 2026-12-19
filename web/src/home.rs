@@ -78,7 +78,84 @@ fn chart(c: Ctx, data: &V) -> AnyView {
     .into_any()
 }
 
-fn event(c: Ctx, ev: &V) -> AnyView {
+fn event_verb(c: Ctx, action: &str) -> String {
+    let description = board::event_name(c, action);
+    if c.lang.get_untracked() != "en" {
+        description
+    } else {
+        match action {
+            "claim_ticket" | "claim_inbox_item" => "Claimed",
+            "release_ticket" | "release_inbox_item" => "Released",
+            "transition_ticket" => "Moved",
+            "complete_ticket" => "Completed",
+            "submit_work" => "Submitted",
+            s if s.starts_with("create_") || s == "created" => "Created",
+            s if s.starts_with("update_") || s == "edited" => "Updated",
+            s if s.starts_with("archive") => "Archived",
+            _ => description.as_str(),
+        }
+        .into()
+    }
+}
+
+fn superscript(n: usize) -> String {
+    n.to_string()
+        .chars()
+        .map(|d| match d {
+            '0' => '⁰',
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '4' => '⁴',
+            '5' => '⁵',
+            '6' => '⁶',
+            '7' => '⁷',
+            '8' => '⁸',
+            '9' => '⁹',
+            other => other,
+        })
+        .collect()
+}
+
+fn group_events(c: Ctx, list: Vec<V>) -> Vec<(V, usize)> {
+    let mut grouped: Vec<(V, usize)> = Vec::new();
+    let key_of = |ev: &V| {
+        let entity = txt(ev, "entity");
+        let target = if entity == "comment" && ev["ticket_id"].is_number() {
+            num(ev, "ticket_id")
+        } else if entity == "comment" && ev["discussion_id"].is_number() {
+            num(ev, "discussion_id")
+        } else {
+            num(ev, "entity_id")
+        };
+        let verb = event_verb(c, &txt(ev, "action"));
+        let actor_ref = if ev["actor"].is_object() {
+            &ev["actor"]
+        } else {
+            ev
+        };
+        (
+            num(ev, "project_id"),
+            entity,
+            target,
+            verb,
+            num(actor_ref, "user_id"),
+            txt(actor_ref, "badge"),
+        )
+    };
+    for ev in list {
+        if let Some((last, count)) = grouped.last_mut()
+            && key_of(last) == key_of(&ev)
+        {
+            *count += 1;
+        } else {
+            grouped.push((ev, 1));
+        }
+    }
+    grouped
+}
+
+fn event(c: Ctx, ev: &V, count: usize) -> AnyView {
     let kind = txt(ev, "entity");
     let action = txt(ev, "action");
     let id = num(ev, "entity_id");
@@ -100,21 +177,11 @@ fn event(c: Ctx, ev: &V) -> AnyView {
         s if s.starts_with("create_") => Tone::Success,
         _ => Tone::Neutral,
     };
-    let description = board::event_name(c, &action);
-    let verb = if c.lang.get_untracked() != "en" {
-        description
+    let verb = event_verb(c, &action);
+    let badge_text = if count > 1 {
+        format!("{verb}{}", superscript(count))
     } else {
-        match action.as_str() {
-            "claim_ticket" | "claim_inbox_item" => "Claimed",
-            "release_ticket" | "release_inbox_item" => "Released",
-            "transition_ticket" => "Moved",
-            "complete_ticket" => "Completed",
-            s if s.starts_with("create_") || s == "created" => "Created",
-            s if s.starts_with("update_") || s == "edited" => "Updated",
-            s if s.starts_with("archive") => "Archived",
-            _ => description.as_str(),
-        }
-        .into()
+        verb
     };
     let kind = label(c, &kind);
     let title = txt(ev, "title");
@@ -127,7 +194,7 @@ fn event(c: Ctx, ev: &V) -> AnyView {
     };
     view! {
         <a class="event" href=format!("#/{}/{dest}",ev["project_id"])>
-            <span class="line"><Badge tone=tone>{verb}</Badge><b>{text}</b></span>
+            <span class="line"><Badge tone=tone>{badge_text}</Badge><b>{text}</b></span>
             <span class="spread">{actor(ev)}<time>{timestamp(&ev["created_at"])}</time></span>
         </a>
     }
@@ -155,14 +222,17 @@ pub fn home(c: Ctx) -> AnyView {
                 </Section>})}
                 {ideas::widget(c)}
             </div>
-            {load(c,"get_dashboard",json!({"project_id":pid}),move |v|view!{
-                {chart(c,&v)}
-                <aside class="activity-feed" aria-label=title>
-                    <h2>{title}</h2>
-                    {items(&v).is_empty().then(||empty(c,c.t("No changes yet.","Нет изменений.")))}
-                    {items(&v).iter().map(|ev|event(c,ev)).collect_view()}
-                </aside>
-            }.into_any())}
+            {load(c,"get_dashboard",json!({"project_id":pid}),move |v|{
+                let entries = group_events(c, items(&v));
+                view!{
+                    {chart(c,&v)}
+                    <aside class="activity-feed" aria-label=title>
+                        <h2>{title}</h2>
+                        {entries.is_empty().then(||empty(c,c.t("No changes yet.","Нет изменений.")))}
+                        {entries.iter().map(|(ev, count)|event(c,ev,*count)).collect_view()}
+                    </aside>
+                }.into_any()
+            })}
         </div>
     }.into_any()
 }

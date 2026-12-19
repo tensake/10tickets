@@ -183,17 +183,17 @@ pub(super) async fn post(job: &Job, allowed: &[String]) -> Result<u16, &'static 
         .build()
         .map_err(|_| "client")?;
     let body = serde_json::to_vec(&job.payload).map_err(|_| "payload")?;
-    if body.len() > 4096 {
+    let max_body = if job.discord { 12288 } else { 4096 };
+    if body.len() > max_body {
         return Err("payload");
     }
-    let response = client
+    let mut request = client
         .post(target.url)
-        .header("Content-Type", "application/json")
-        .header("X-10Tickets-Signature", signature(&job.secret, &body)?)
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "network")?;
+        .header("Content-Type", "application/json");
+    if !job.discord {
+        request = request.header("X-10Tickets-Signature", signature(&job.secret, &body)?);
+    }
+    let response = request.body(body).send().await.map_err(|_| "network")?;
     // Do not buffer, interpret or persist arbitrary response bodies or headers.
     Ok(response.status().as_u16())
 }

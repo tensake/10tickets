@@ -274,7 +274,7 @@ fn me(tx: &Transaction, a: &Actor, secret: &str) -> Result<Value> {
     let user = tx.query_row(
         "SELECT display_name,theme,locale,density,avatar,totp IS NOT NULL,navigation,
                 EXISTS(SELECT 1 FROM avatars WHERE user_id=users.id),
-                EXISTS(SELECT 1 FROM instance WHERE admin_id=users.id),snow
+                EXISTS(SELECT 1 FROM instance WHERE admin_id=users.id),snow,profile_color
          FROM users WHERE id=?",
         [a.user_id],
         |r| {
@@ -285,7 +285,7 @@ fn me(tx: &Transaction, a: &Actor, secret: &str) -> Result<Value> {
                 "theme":r.get::<_,String>(1)?,"locale":r.get::<_,String>(2)?,
                 "density":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?,
                 "totp":r.get::<_,bool>(5)?,"navigation":navigation,"has_photo":r.get::<_,bool>(7)?,"instance_admin":r.get::<_,bool>(8)?,
-                "snow":r.get::<_,String>(9)?, "has_tokens":has_tokens
+                "snow":r.get::<_,String>(9)?,"profile_color":r.get::<_,String>(10)?, "has_tokens":has_tokens
             }))
         },
     )?;
@@ -339,6 +339,7 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "join_workspace"
             | "list_tokens"
             | "list_avatars"
+            | "list_profile_colors"
             | "list_sessions"
             | "create_token"
             | "revoke_token"
@@ -353,9 +354,12 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "transfer_project"
             | "revoke_invite"
             | "create_webhook"
+            | "update_webhook"
             | "disable_webhook"
             | "test_webhook"
             | "replay_webhook"
+            | "get_github_integration"
+            | "configure_github_integration"
             | "list_users"
             | "list_invites"
     ) {
@@ -388,16 +392,18 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "update_profile"
             | "list_tokens"
             | "list_avatars"
+            | "list_profile_colors"
             | "list_sessions"
             | "list_users"
             | "list_invites"
+            | "get_github_integration"
             | "join_workspace"
     ) {
         let c = cred.ok_or_else(Error::auth)?;
         return app
             .db
             .call(move |tx| {
-                let a = c.resolve(tx, !op.starts_with("list_"))?;
+                let a = c.resolve(tx, !op.starts_with("list_") && !op.starts_with("get_"))?;
                 profile(tx, &a, &op, &v, &c)
             })
             .await;
@@ -653,6 +659,8 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
             return Ok((json!({"ok":true}), Some(String::new())));
         }
         "list_avatars" => crate::avatar::directory(tx, u)?,
+        "list_profile_colors" => crate::avatar::colors(tx, u)?,
+        "get_github_integration" => crate::github::get_config(tx, a, v)?,
         "update_profile" => {
             if let Some(nav) = v.get("navigation") {
                 // Ordered tab names, prefixed with a minus when hidden.
@@ -679,6 +687,26 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
             }
             if let Some(photo) = v.get("photo") {
                 crate::avatar::update(tx, u, photo)?;
+            }
+            if let Some(color) = v.get("profile_color") {
+                let raw = color
+                    .as_str()
+                    .ok_or_else(|| Error::bad("Invalid profile_color"))?
+                    .trim();
+                let normalized = if raw.is_empty() {
+                    String::new()
+                } else if raw.len() == 7
+                    && raw.starts_with('#')
+                    && raw.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                {
+                    raw.to_ascii_lowercase()
+                } else {
+                    return Err(Error::bad("Expected empty string or #rrggbb hex color"));
+                };
+                tx.execute(
+                    "UPDATE users SET profile_color=? WHERE id=?",
+                    params![normalized, u],
+                )?;
             }
             for (field, max) in [
                 ("display_name", 80),
@@ -882,8 +910,12 @@ fn manage(
             tx.execute("DELETE FROM recovery_codes WHERE user_id=?", [u])?;
             json!({"recovery_code":recovery(tx,u)?})
         }
-        "create_webhook" | "disable_webhook" | "test_webhook" | "replay_webhook" => {
+        "create_webhook" | "update_webhook" | "disable_webhook" | "test_webhook"
+        | "replay_webhook" => {
             return crate::collab::manage_hook(tx, a, op, v, trusted_webhooks);
+        }
+        "configure_github_integration" => {
+            return crate::github::configure(tx, a, v);
         }
         "transfer_project" => return access::transfer(tx, a, v),
         "set_role" | "remove_member" | "set_project_access" => return access::manage(tx, a, op, v),

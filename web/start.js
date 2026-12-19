@@ -285,6 +285,61 @@ window.tenRememberBackground = () => requestAnimationFrame(() => {
   try { sessionStorage.setItem("10tickets.background", color); } catch {}
 });
 
+// Decode raster images locally into a small data URL for safe previews under img-src 'self' data:.
+window.tenPreviewBlob = async blob => {
+  if (!blob || blob.size > 16 * 1024 * 1024) return "";
+  try {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const max = 320;
+      const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", .84);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return "";
+  }
+};
+window.tenPreviewAttachment = async url => {
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) return "";
+    return await window.tenPreviewBlob(await res.blob());
+  } catch {
+    return "";
+  }
+};
+
+// Scroll Kanban board lanes horizontally with the mouse wheel when not
+// scrolling vertically inside an overflowing lane.
+document.addEventListener("wheel", event => {
+  if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+  const board = event.target?.closest?.("#board");
+  if (!board || board.scrollWidth <= board.clientWidth + 1) return;
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.deltaY === 0) return;
+  let delta = event.deltaY;
+  if (event.deltaMode === 1) delta *= 16;
+  else if (event.deltaMode === 2) delta *= board.clientHeight;
+  const lane = event.target.closest("#board .lane");
+  const onHeader = Boolean(event.target.closest("#board .lane > h2"));
+  if (lane && !onHeader && !event.shiftKey && lane.scrollHeight > lane.clientHeight + 1) {
+    const canScrollUp = delta < 0 && lane.scrollTop > 0;
+    const canScrollDown = delta > 0 && lane.scrollTop + lane.clientHeight < lane.scrollHeight - 1;
+    if (canScrollUp || canScrollDown) return;
+  }
+  const canScrollLeft = delta < 0 && board.scrollLeft > 0;
+  const canScrollRight = delta > 0 && board.scrollLeft + board.clientWidth < board.scrollWidth - 1;
+  if (!canScrollLeft && !canScrollRight) return;
+  event.preventDefault();
+  board.scrollLeft += delta;
+}, { passive: false });
+
 // Both bursts live inside the modal's top layer, above its backdrop. Sample
 // short ballistic paths once and let the browser play them without a frame loop.
 window.tenAgentBurst = dialog => {
@@ -296,7 +351,7 @@ window.tenAgentBurst = dialog => {
   layer.className = "agent-confetti";
   layer.setAttribute("aria-hidden", "true");
   dialog.append(layer);
-  const colors = ["#71ecff", "#f6b8ff", "#ffcd59", "#a99bff"];
+  const colors = ["#7dff2a", "#ffd000", "#ff1e42", "#39ff14"];
   const flights = [];
   function spray(x, y, direction, delay) {
     for (let i = 0; i < 12; i++) {

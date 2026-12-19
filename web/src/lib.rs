@@ -90,6 +90,7 @@ impl Route {
 struct Ctx {
     lang: RwSignal<&'static str>,
     board: RwSignal<bool>,
+    view_explicit: RwSignal<bool>,
     theme: RwSignal<ThemeId>,
     compact: RwSignal<bool>,
     me: RwSignal<V>,
@@ -112,6 +113,7 @@ struct Ctx {
     session: RwSignal<i64>,
     ready: RwSignal<bool>,
     avatars: RwSignal<V>,
+    profile_colors: RwSignal<V>,
     pending_preferences: RwSignal<V>,
     saving: RwSignal<bool>,
     save_failed: RwSignal<bool>,
@@ -159,7 +161,8 @@ impl Ctx {
         });
         Self {
             lang: RwSignal::new("en"),
-            board: RwSignal::new(true),
+            board: RwSignal::new(!shell::narrow()),
+            view_explicit: RwSignal::new(false),
             theme: RwSignal::new(ThemeId::CatppuccinMocha),
             compact: RwSignal::new(false),
             me,
@@ -182,6 +185,7 @@ impl Ctx {
             session: RwSignal::new(0),
             ready: RwSignal::new(false),
             avatars: RwSignal::new(json!({})),
+            profile_colors: RwSignal::new(json!({})),
             pending_preferences: RwSignal::new(V::Null),
             saving: RwSignal::new(false),
             save_failed: RwSignal::new(false),
@@ -270,6 +274,7 @@ impl Ctx {
         route
     }
     fn set_board(self, board: bool) {
+        self.view_explicit.set(true);
         self.board.set(board);
         if let Ok(Some(store)) = window().local_storage() {
             let _ = store.set_item(
@@ -358,7 +363,13 @@ impl Ctx {
                     .ok()
                     .flatten()
             });
-            self.board.set(layout.as_deref() != Some("list"));
+            let explicit = matches!(layout.as_deref(), Some("board" | "list"));
+            self.view_explicit.set(explicit);
+            self.board.set(match layout.as_deref() {
+                Some("board") => true,
+                Some("list") => false,
+                _ => !shell::narrow(),
+            });
             self.route.set(self.normalize_route(Route::read()));
             self.reload_projects(None);
         }

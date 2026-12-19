@@ -17,6 +17,7 @@ mod hooks;
 mod sender;
 pub(crate) use hooks::{manage_hook, start_deliveries};
 pub const HOOKS_SCHEMA: &str = include_str!("../../migrations/005_webhooks.sql");
+pub const DISCORD_HOOKS_SCHEMA: &str = include_str!("../../migrations/013_discord_webhooks.sql");
 pub use files::router;
 
 struct Request<'a, 'db> {

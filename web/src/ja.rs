@@ -164,6 +164,8 @@ pub fn translate(en: &'static str) -> &'static str {
         "Create webhook" => "Webhook を作成",
         "Create workspace" => "ワークスペースを作成",
         "Create your workspace" => "ワークスペースを作成",
+        "Current" => "現在",
+        "Cleared" => "クリア済み",
         "Current parent" => "現在の親",
         "Current tickets" => "現在のチケット",
         "Decision" => "決定事項",
@@ -182,6 +184,24 @@ pub fn translate(en: &'static str) -> &'static str {
         "Disabled" => "無効",
         "Discussions" => "ディスカッション",
         "Dismiss" => "閉じる",
+        "Discord integration" => "Discord 連携",
+        "Discord webhook URL" => "Discord Webhook URL",
+        "Bot display name" => "ボットの表示名",
+        "Avatar image URL · HTTPS" => "アバター画像 URL (HTTPS)",
+        "Embed avatar preview" => "埋め込みアバターのプレビュー",
+        "Add Discord webhook" => "Discord Webhook を追加",
+        "No Discord webhooks configured yet." => "Discord Webhook はまだ設定されていません。",
+        "Events to send" => "送信するイベント",
+        "All events" => "すべてのイベント",
+        "Ticket created" => "チケットの作成",
+        "Ticket updated & status changed" => "チケットの更新とステータス変更",
+        "Ticket completed & submitted" => "チケットの完了と提出",
+        "Ticket claimed & released" => "担当の開始と解除",
+        "Progress, blockers & handoffs" => "進捗・障害・引き継ぎ",
+        "Project & milestones" => "プロジェクトとマイルストーン",
+        "Edit events & avatar" => "イベントとアバターを編集",
+        "Edit events" => "イベントを編集",
+        "Save changes" => "変更を保存",
         "Display name" => "表示名",
         "Docs" => "ドキュメント",
         "Document" => "ドキュメント",
@@ -239,6 +259,27 @@ pub fn translate(en: &'static str) -> &'static str {
         "Generate registration code" => "登録コードを発行",
         "Get authenticator key" => "認証アプリのキーを取得",
         "Goals" => "目標",
+        "GitHub integration" => "GitHub 連携",
+        "GitHub webhook secret" => "GitHub Webhook シークレット",
+        "GitHub repository (owner/repo or URL)" => "GitHub リポジトリ (owner/repo または URL)",
+        "Enable GitHub webhook" => "GitHub Webhook を有効にする",
+        "Auto-link PRs, commits and issues" => "PR・コミット・Issue を自動リンク",
+        "Auto-move tickets to Review on PR open and Done on merge" => {
+            "PR 作成時にレビュー、マージ時に完了へ自動移動"
+        }
+        "Rotate webhook signing secret" => "Webhook 署名シークレットを再生成",
+        "Save GitHub settings" => "GitHub 設定を保存",
+        "Enabled" => "有効",
+        "Merged" => "マージ済み",
+        "Open" => "オープン",
+        "Draft" => "ドラフト",
+        "Closed" => "クローズ",
+        "Commit" => "コミット",
+        "Link PR or commit" => "PR またはコミットをリンク",
+        "Link to ticket" => "チケットにリンク",
+        "No pull requests or commits linked yet." => "リンクされた PR やコミットはまだありません。",
+        "Suggested branch name" => "推奨ブランチ名",
+        "Copy branch name" => "ブランチ名をコピー",
         "Grant project access" => "プロジェクトへのアクセスを許可",
         "Hand off" => "引き継ぐ",
         "Harnesses act as you. Their actions show your name and token label." => {
@@ -369,6 +410,10 @@ pub fn translate(en: &'static str) -> &'static str {
         "Processed" => "処理済み",
         "Processing" => "処理中",
         "Profile" => "プロフィール",
+        "Profile color" => "プロフィールカラー",
+        "Theme default" => "テーマの既定値",
+        "Custom color" => "カスタムカラー",
+        "Custom" => "カスタム",
         "Profile saved" => "プロフィールを保存しました",
         "Progress" => "進捗",
         "Project" => "プロジェクト",
@@ -509,6 +554,22 @@ pub fn translate(en: &'static str) -> &'static str {
             "アップロードできませんでした。サイズとアクセス権を確認してください。"
         }
         "Upload file" => "ファイルをアップロード",
+        "Screenshots & attachments" => "スクリーンショットと添付ファイル",
+        "Choose files" => "ファイルを選択",
+        "Add screenshots or files" => "スクリーンショットやファイルを追加",
+        "Uploading attachments…" => "添付ファイルをアップロード中…",
+        "Drop screenshots or files to attach to this ticket" => {
+            "スクリーンショットやファイルをドロップしてこのチケットに添付"
+        }
+        "Drop screenshots or files here, paste with Ctrl+V, or choose files" => {
+            "ここにドロップ、Ctrl+V で貼り付け、またはファイルを選択"
+        }
+        "Drag and drop screenshots or files here, or paste from clipboard (Ctrl+V)." => {
+            "スクリーンショットやファイルをドラッグ＆ドロップ、またはクリップボードから貼り付け (Ctrl+V) できます。"
+        }
+        "Ticket created, but some attachments failed to upload." => {
+            "チケットは作成されましたが、一部の添付ファイルのアップロードに失敗しました。"
+        }
         "Urgent" => "緊急",
         "Use a one-time code" => "ワンタイムコードを使う",
         "Use invitation code" => "招待コードを使う",

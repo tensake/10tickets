@@ -260,12 +260,12 @@ fn list(tx: &Transaction, a: &Actor, op: &str, v: &Value) -> Result<Value> {
             } else {
                 None
             };
-            let mut s=tx.prepare_cached("SELECT u.id,u.username,u.display_name,m.role,u.avatar,
+            let mut s=tx.prepare_cached("SELECT u.id,u.username,u.display_name,m.role,u.avatar,u.profile_color,
                 EXISTS(SELECT 1 FROM project_visibility pv WHERE pv.user_id=u.id AND pv.project_id=?4)
                 FROM users u JOIN members m ON m.user_id=u.id WHERE m.workspace_id=?1 AND u.id>?2 ORDER BY u.id LIMIT ?3")?;
             s.query_map(params![w,cursor,limit,project],|r|{
-                let mut user=json!({"id":r.get::<_,i64>(0)?,"username":r.get::<_,String>(1)?,"display_name":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?});
-                if project.is_some(){user["project_access"]=r.get::<_,bool>(5)?.into();}
+                let mut user=json!({"id":r.get::<_,i64>(0)?,"username":r.get::<_,String>(1)?,"display_name":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?,"profile_color":r.get::<_,String>(5)?});
+                if project.is_some(){user["project_access"]=r.get::<_,bool>(6)?.into();}
                 Ok(user)
             })?.collect::<rusqlite::Result<Vec<_>>>()?
         }

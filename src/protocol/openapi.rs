@@ -108,13 +108,31 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
         "update_profile",
         "Edit personal preferences.",
         SessionWrite,
-        "display_name? theme? locale? density? snow? avatar? photo? navigation?",
+        "display_name? theme? locale? density? snow? avatar? profile_color? photo? navigation?",
     ),
     (
         "list_avatars",
         "Visible profile image versions.",
         Session,
         "",
+    ),
+    (
+        "list_profile_colors",
+        "Visible workspace member profile colors.",
+        Session,
+        "",
+    ),
+    (
+        "get_github_integration",
+        "Read GitHub integration settings for a project (admin/owner only).",
+        Session,
+        "project_id",
+    ),
+    (
+        "configure_github_integration",
+        "Configure GitHub webhook and auto-linking for a project (requires password/OTP).",
+        SessionWrite,
+        "project_id repo? enabled? auto_link_pr? auto_transition? rotate_secret? password otp?",
     ),
     (
         "get_workspace_dashboard",
@@ -280,9 +298,15 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
     ),
     (
         "create_webhook",
-        "Register a signed project destination.",
+        "Register a signed or Discord embed project webhook with optional event filters.",
         SessionWrite,
-        "project_id url password otp?",
+        "project_id url format? events? bot_name? avatar_url? password otp?",
+    ),
+    (
+        "update_webhook",
+        "Update event filters, bot display name or avatar URL for an active webhook.",
+        SessionWrite,
+        "project_id webhook_id events? bot_name? avatar_url? password otp?",
     ),
     (
         "disable_webhook",
@@ -430,12 +454,26 @@ fn render() -> Value {
             fields["locale"]["enum"] = json!(["en", "ru", "ja"]);
             fields["density"]["enum"] = json!(["compact", "comfortable"]);
             fields["snow"]["enum"] = json!(["auto", "on", "off"]);
+            fields["profile_color"] = json!({"type":"string","maxLength":7});
+        }
+        if name == "create_webhook" {
+            fields["format"] = json!({"type":"string","enum":["standard","discord"]});
+            fields["events"] = json!({"type":"array","items":{"type":"string"}});
+        }
+        if name == "update_webhook" {
+            fields["events"] = json!({"type":"array","items":{"type":"string"}});
         }
         paths[format!("/api/v1/{name}")] = json!({"post":operation(name,summary,access,input)});
     }
     paths["/api/v1/avatar/{user}"] = json!({"get":{"operationId":"get_avatar","summary":"Workspace member thumbnail","security":Session.security(),
         "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
         "responses":{"200":{"description":"Profile photo","content":{"image/jpeg":{}}}}}});
+    paths["/api/v1/avatar/{user}/public"] = json!({"get":{"operationId":"get_public_avatar","summary":"Webhook-signed author avatar thumbnail for Discord embeds",
+        "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
+        "responses":{"200":{"description":"Signed author avatar JPEG","content":{"image/jpeg":{}}}}}});
+    paths["/api/v1/github/webhook/{project}"] = json!({"post":{"operationId":"github_webhook","summary":"Signed GitHub webhook receiver (X-Hub-Signature-256)",
+        "parameters":[{"name":"project","in":"path","required":true,"schema":{"type":"integer"}}],
+        "responses":{"200":{"description":"Webhook processed"}}}});
     let mut out = json!({
         "openapi":"3.1.0",
         "info":{"title":"10Tickets REST and live events","version":env!("CARGO_PKG_VERSION"),

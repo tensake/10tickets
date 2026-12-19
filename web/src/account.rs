@@ -356,12 +356,18 @@ extern "C" {
     async fn thumbnail(file: web_sys::File) -> Result<JsValue, JsValue>;
 }
 
+const PROFILE_COLORS: [&str; 10] = [
+    "#e05a6d", "#d9822b", "#c79a1e", "#2f9e66", "#1e9a9a", "#3584e4", "#6366f1", "#8b5cf6",
+    "#d64f9a", "#64748b",
+];
+
 fn profile(c: Ctx) -> AnyView {
     let user = c.me.with_untracked(|m| m["user"].clone());
     let preview = RwSignal::new(None::<V>);
     let loading = RwSignal::new(false);
     let saved = RwSignal::new(false);
     let display = RwSignal::new(txt(&user, "display_name"));
+    let color = RwSignal::new(txt(&user, "profile_color"));
     let username = txt(&user, "username");
     let name = txt(&user, "username");
     view!{
@@ -370,21 +376,34 @@ fn profile(c: Ctx) -> AnyView {
             <form id="profile" method="post" class="stack" on:input=move |_|saved.set(false) on:submit=move |e|{
                 let f=form(e);
                 if loading.get_untracked(){return;}
-                let mut fields=json!({"display_name":val(&f,"display_name")});
+                let chosen_color=color.get_untracked();
+                let mut fields=json!({"display_name":val(&f,"display_name"),"profile_color":chosen_color});
                 if let Some(photo)=preview.get_untracked(){fields["photo"]=photo;}
                 c.submit("update_profile",fields,move |_|{
                     saved.set(true);
                     preview.set(None);
+                    c.reload_avatars();
                     if let Some(input)=document().get_element_by_id("photo").and_then(|el|el.dyn_into::<web_sys::HtmlInputElement>().ok()){input.set_value("");}
                 });
             }>
-                <div class="profile-head">
-                    {move ||match preview.get(){
-                        Some(V::String(data))=>view!{<img class="user-photo" alt="" src=format!("data:image/jpeg;base64,{data}")/>}.into_any(),
-                        Some(_)=>view!{<i class="monogram">{initials(&display.get(),&username)}</i>}.into_any(),
-                        None=>photo(c,c.uid(),initials(&display.get(),&username))
+                <div class="profile-head" class:has-profile-color=move || !color.get().is_empty() style=move || color_style(&color.get())>
+                    {move ||{
+                        let style=color_style(&color.get());
+                        let has_color=!style.is_empty();
+                        match preview.get(){
+                            Some(V::String(data))=>view!{<img class="user-photo" class:has-profile-color=has_color style=style width="72" height="72" alt="" src=format!("data:image/jpeg;base64,{data}")/>}.into_any(),
+                            Some(_)=>view!{<i class="monogram" class:has-profile-color=has_color style=style>{initials(&display.get(),&username)}</i>}.into_any(),
+                            None=>{
+                                let rev=c.avatars.with(|v|num(v,&c.uid().to_string()));
+                                if rev>0{
+                                    view!{<img class="user-photo" class:has-profile-color=has_color style=style width="72" height="72" loading="lazy" alt="" src=format!("/api/v1/avatar/{}?v={rev}",c.uid())/>}.into_any()
+                                }else{
+                                    view!{<i class="monogram" class:has-profile-color=has_color style=style>{initials(&display.get(),&username)}</i>}.into_any()
+                                }
+                            }
+                        }
                     }}
-                    <div><b>"@"{name}</b>
+                    <div><b class="profile-handle">"@"{name}</b>
                         <Field label=c.t("Choose photo · PNG, JPEG or WebP up to 8 MB","Фотография · PNG, JPEG или WebP до 8 МБ")>
                             <input class="ak-input" id="photo" name="photo" type="file" accept="image/png,image/jpeg,image/webp" disabled=loading
                                 on:change=move |e|{
@@ -408,6 +427,29 @@ fn profile(c: Ctx) -> AnyView {
                     if let Some(el)=document().get_element_by_id("photo").and_then(|el|el.dyn_into::<web_sys::HtmlInputElement>().ok()){el.set_value("");}
                 }))}
                 <Field label=c.t("Display name","Отображаемое имя")><input class="ak-input" name="display_name" required value=display.get_untracked() on:input=move |e|display.set(event_target_value(&e))/></Field>
+                <div class="stack tight profile-color-field">
+                    <span class="ak-label">{c.t("Profile color","Цвет профиля")}</span>
+                    <div class="color-swatches" role="group" aria-label=c.t("Profile color","Цвет профиля")>
+                        <button type="button" class="color-swatch default-swatch" aria-pressed=move || color.get().is_empty().to_string()
+                            title=c.t("Theme default","По умолчанию") aria-label=c.t("Theme default","По умолчанию")
+                            on:click=move |_|{color.set(String::new());saved.set(false);c.dirty.set(true);}>
+                            <span aria-hidden="true">"↺"</span>
+                        </button>
+                        {PROFILE_COLORS.into_iter().map(|hex|view!{
+                            <button type="button" class="color-swatch" style=format!("--swatch:{hex}")
+                                aria-pressed=move || (color.get()==hex).to_string()
+                                aria-label=hex title=hex
+                                on:click=move |_|{color.set(hex.into());saved.set(false);c.dirty.set(true);}>
+                            </button>
+                        }).collect_view()}
+                        <label class="color-custom" title=c.t("Custom color","Свой цвет")>
+                            <input type="color" name="profile_color_picker" aria-label=c.t("Custom color","Свой цвет")
+                                prop:value=move || {let cur=color.get(); if cur.is_empty(){"#6366f1".into()}else{cur}}
+                                on:input=move |e|{color.set(event_target_value(&e).to_ascii_lowercase());saved.set(false);c.dirty.set(true);}/>
+                            <span>{move || {let cur=color.get(); if cur.is_empty(){c.t("Custom","Свой").into()}else{cur}}}</span>
+                        </label>
+                    </div>
+                </div>
                 <div class="line">
                     <Button kind=ButtonType::Submit disabled=Signal::derive(move ||c.busy.get()||loading.get()||c.saving.get())>{c.t("Save profile","Сохранить профиль")}</Button>
                     <span role="status">{move ||saved.get().then_some(c.t("Profile saved","Профиль сохранён"))}</span>

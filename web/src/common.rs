@@ -73,17 +73,60 @@ impl Ctx {
             {
                 self.avatars.set(versions);
             }
+            if let Ok(colors) = self.call("list_profile_colors", json!({})).await
+                && self.profile_colors.with_untracked(|old| *old != colors)
+            {
+                self.profile_colors.set(colors);
+            }
         });
     }
 }
+pub fn contrast_ink(hex: &str) -> &'static str {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return "#ffffff";
+    }
+    let ch = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
+    let lin = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum = 0.2126 * lin(ch(1)) + 0.7152 * lin(ch(3)) + 0.0722 * lin(ch(5));
+    if lum > 0.36 { "#11111b" } else { "#ffffff" }
+}
+pub fn color_style(hex: &str) -> String {
+    if hex.len() == 7 && hex.starts_with('#') {
+        format!("--profile-color:{hex};--profile-ink:{};", contrast_ink(hex))
+    } else {
+        String::new()
+    }
+}
+pub fn user_color(c: Ctx, uid: i64) -> String {
+    if uid <= 0 {
+        return String::new();
+    }
+    if uid == c.uid() {
+        let own = c.me.with(|m| txt(&m["user"], "profile_color"));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    c.profile_colors.with(|v| txt(v, &uid.to_string()))
+}
 pub fn photo(c: Ctx, uid: i64, fallback: String) -> AnyView {
     let version = Memo::new(move |_| c.avatars.with(|v| num(v, &uid.to_string())));
+    let color = Memo::new(move |_| user_color(c, uid));
     (move ||{
         let rev=version.get();
+        let style=color_style(&color.get());
+        let has_color=!style.is_empty();
         if rev>0{
-            view!{<img class="user-photo" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
+            view!{<img class="user-photo" class:has-profile-color=has_color style=style width="22" height="22" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
         }else if fallback.is_empty(){().into_any()}
-        else{view!{<i class="monogram">{fallback.clone()}</i>}.into_any()}
+        else{view!{<i class="monogram" class:has-profile-color=has_color style=style>{fallback.clone()}</i>}.into_any()}
     }).into_any()
 }
 pub fn initials(display: &str, username: &str) -> String {
@@ -111,14 +154,13 @@ pub fn actor(v: &V) -> AnyView {
     } else {
         v
     };
+    let c = expect_context::<Ctx>();
+    let uid = a["user_id"].as_i64().unwrap_or_else(|| num(a, "author_id"));
     let name = txt(a, "username");
     let badge = txt(a, "badge");
-    let avatar = photo(
-        expect_context::<Ctx>(),
-        a["user_id"].as_i64().unwrap_or_else(|| num(a, "author_id")),
-        String::new(),
-    );
-    view!{<span class="actor">{avatar}{name}{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
+    let avatar = photo(c, uid, String::new());
+    let color = Memo::new(move |_| user_color(c, uid));
+    view!{<span class="actor" class:has-profile-color=move || !color.get().is_empty() style=move || color_style(&color.get())>{avatar}<span class="actor-name">{name}</span>{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
 }
 pub fn md(c: Ctx, source: String) -> AnyView {
     let options = MarkdownOptions {
@@ -251,6 +293,15 @@ pub fn icon(key: &str) -> AnyView {
         "close" => "m6 6 12 12M18 6 6 18",
         "more" => "M5 12h.2m6.8 0h.2m6.8 0h.2",
         "arrow" => "M4 12h16m-7-7 7 7-7 7",
+        "git-pr" => {
+            "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9"
+        }
+        "github" => {
+            "M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"
+        }
+        "discord" => {
+            "M8.5 13.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM15.5 13.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM4.5 17.5c2 1.5 4.5 2.2 7.5 2.2s5.5-.7 7.5-2.2c.8-3.8.5-7.6-.8-11-1.5-1.1-3.1-1.7-4.8-2l-.6 1.2c-1-.1-1.6-.1-2.6 0L10.1 4.5c-1.7.3-3.3.9-4.8 2-1.3 3.4-1.6 7.2-.8 11Z"
+        }
         _ => "M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0",
     };
     view!{<svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=d/></svg>}.into_any()

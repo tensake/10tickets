@@ -221,6 +221,7 @@ impl Context<'_, '_> {
             )
             .optional()?
             .unwrap_or(Value::Null);
+        t["github_links"] = json!(crate::github::ticket_links(self.tx, id)?);
         Ok(t)
     }
 

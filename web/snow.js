@@ -78,14 +78,14 @@ function snowfall(root) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     // Keep positions stable during a resize (including mobile browser chrome).
     const random = randomSource(0x5a0f1a4e);
-    const count = Math.min(115, Math.max(40, Math.round(width * height / 14500)));
+    const count = Math.min(48, Math.max(16, Math.round(width * height / 34000)));
     flakes = Array.from({length: count}, (_, i) => {
       const depth = random() ** 2;
       const flake = {
         depth, x: random() * width, y: random() * height,
-        speed: 10 + depth * 32 + random() * 6, drift: (random() - .5) * 7,
-        phase: random() * Math.PI * 2, frequency: .7 + random() * 1.4,
-        crystal: depth > .76 && random() > .55,
+        speed: 7 + depth * 20 + random() * 4, drift: (random() - .5) * 5,
+        phase: random() * Math.PI * 2, frequency: .6 + random() * 1.1,
+        crystal: depth > .82 && random() > .6,
       };
       if (flakes[i] && oldWidth && oldHeight) {
         flake.x = flakes[i].x * width / oldWidth;
@@ -111,8 +111,8 @@ function snowfall(root) {
       if (f.y > height + 6) f.y = -6;
       if (f.x < -6) f.x = width + 6;
       if (f.x > width + 6) f.x = -6;
-      const radius = .65 + depth * 2.95;
-      ctx.globalAlpha = (.22 + depth * .62) * (.83 + .17 * Math.sin(t * f.frequency + phase));
+      const radius = .55 + depth * 2.0;
+      ctx.globalAlpha = (.16 + depth * .44) * (.85 + .15 * Math.sin(t * f.frequency + phase));
       if (depth < .55) {
         ctx.beginPath();
         ctx.arc(f.x, f.y, radius, 0, 2 * Math.PI);

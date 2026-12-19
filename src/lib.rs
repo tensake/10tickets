@@ -1,9 +1,10 @@
 mod access;
 pub mod auth;
-mod avatar;
+pub mod avatar;
 pub mod base;
 pub mod collab;
 pub mod domain;
+pub mod github;
 mod portable;
 mod presence;
 pub mod protocol;
@@ -167,6 +168,7 @@ pub fn router(config: Config) -> Result<Router> {
     Ok(Router::new()
         .route("/health", get(health))
         .route("/api/v1/avatar/{user}", get(avatar::show))
+        .route("/api/v1/avatar/{user}/public", get(avatar::show_public))
         .route(
             "/api/v1/{op}",
             post(api).layer(DefaultBodyLimit::max(256 * 1024)),
@@ -174,6 +176,7 @@ pub fn router(config: Config) -> Result<Router> {
         .merge(protocol::router())
         .merge(presence::router())
         .merge(collab::router())
+        .merge(github::router())
         .fallback_service(assets)
         .layer(middleware::from_fn_with_state(app.clone(), security))
         .with_state(app))

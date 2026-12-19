@@ -272,36 +272,255 @@ pub fn trash_links(c: Ctx) -> AnyView {
         </section>
     }.into_any()
 }
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=window,js_name=tenPreviewBlob)]
+    pub async fn preview_blob(blob: web_sys::Blob) -> JsValue;
+    #[wasm_bindgen(js_namespace=window,js_name=tenPreviewAttachment)]
+    async fn preview_attachment(url: String) -> JsValue;
+}
+
+pub fn extract_transfer_files(dt: &web_sys::DataTransfer) -> Vec<web_sys::File> {
+    let mut out = Vec::new();
+    let items = dt.items();
+    for i in 0..items.length() {
+        if let Some(item) = items.get(i)
+            && item.kind() == "file"
+            && let Ok(Some(file)) = item.get_as_file()
+        {
+            out.push(file);
+        }
+    }
+    if out.is_empty()
+        && let Some(list) = dt.files()
+    {
+        for i in 0..list.length() {
+            if let Some(file) = list.get(i) {
+                out.push(file);
+            }
+        }
+    }
+    out
+}
+
+pub fn is_image_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+pub fn normalized_filename(file: &web_sys::File, seq: usize) -> String {
+    let raw = file.name();
+    let mime = file.type_();
+    let ext = match mime.as_str() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "bin",
+    };
+    let generic = raw.trim().is_empty() || raw.eq_ignore_ascii_case("image.png");
+    let candidate = if generic && mime.starts_with("image/") {
+        let stamp = (js_sys::Date::now() / 1000.0) as i64;
+        format!("screenshot-{stamp}-{seq}.{ext}")
+    } else if raw.trim().is_empty() {
+        let stamp = (js_sys::Date::now() / 1000.0) as i64;
+        format!("attachment-{stamp}-{seq}.{ext}")
+    } else {
+        raw
+    };
+    let clean: String = candidate
+        .trim()
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '/' | '\\' | ':' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(200)
+        .collect();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        format!("attachment-{seq}.{ext}")
+    } else {
+        clean
+    }
+}
+
+pub fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub async fn upload_files(
+    c: Ctx,
+    pid: i64,
+    key: &'static str,
+    id: i64,
+    files: Vec<web_sys::File>,
+) -> (usize, usize) {
+    let csrf = c.me.with_untracked(|m| txt(m, "csrf"));
+    let mut ok_count = 0usize;
+    let mut err_count = 0usize;
+    for (idx, file) in files.into_iter().enumerate() {
+        let safe_name = normalized_filename(&file, idx + 1);
+        let name = js_sys::encode_uri_component(&safe_name)
+            .as_string()
+            .unwrap_or_default();
+        let path = format!("/api/v1/attachments?project_id={pid}&{key}={id}&filename={name}");
+        let req = gloo_net::http::Request::post(&path)
+            .header("X-CSRF-Token", &csrf)
+            .body(file);
+        let ok = match req {
+            Ok(r) => r.send().await.is_ok_and(|r| r.ok()),
+            Err(_) => false,
+        };
+        if ok {
+            ok_count += 1;
+        } else {
+            err_count += 1;
+        }
+    }
+    (ok_count, err_count)
+}
+
+fn attachment_thumb(file_id: i64, filename: String) -> AnyView {
+    if !is_image_name(&filename) {
+        return ().into_any();
+    }
+    let src = RwSignal::new(String::new());
+    let url = format!("/api/v1/attachments/{file_id}");
+    spawn_local(async move {
+        if let Some(data) = preview_attachment(url).await.as_string()
+            && !data.is_empty()
+            && !src.is_disposed()
+        {
+            src.set(data);
+        }
+    });
+    (move || {
+        let data = src.get();
+        (!data.is_empty()).then(|| {
+            view! {<a class="attachment-thumb-link" download href=format!("/api/v1/attachments/{file_id}")>
+                <img class="attachment-thumb" src=data alt=filename.clone()/>
+            </a>}
+        })
+    })
+    .into_any()
+}
+
 pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
     let pid = c.pid();
     let archived = RwSignal::new(false);
-    view!{<details class="panel files"><summary>{icon("attachment")}{c.t("Attachments","Вложения")}</summary><div class="stack">
+    let drag_over = RwSignal::new(false);
+    let open = RwSignal::new(false);
+    let auto_opened = RwSignal::new(false);
+    let count = RwSignal::new(0usize);
+    let do_upload = move |files: Vec<web_sys::File>| {
+        if files.is_empty() || c.busy.get_untracked() {
+            return;
+        }
+        c.busy.set(true);
+        spawn_local(async move {
+            let (ok, failed) = upload_files(c, pid, key, id, files).await;
+            c.busy.set(false);
+            if failed > 0 {
+                c.error.set(
+                    c.t(
+                        "Upload failed. Check size and access.",
+                        "Не удалось загрузить. Проверьте размер и права доступа.",
+                    )
+                    .into(),
+                );
+            }
+            if ok > 0 {
+                c.refresh();
+            }
+        });
+    };
+    view!{<details class="panel files" open=move || open.get() on:toggle=move |e: web_sys::Event| {
+        if let Some(el) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+            open.set(el.has_attribute("open"));
+        }
+    }><summary>{icon("attachment")}{c.t("Attachments","Вложения")}{move || {
+        let n = count.get();
+        (n > 0).then(|| view!{<Badge>{n}</Badge>})
+    }}</summary><div class="stack">
         {icon_action("archive",c.t("Show/hide archived","Показать/скрыть архив"),move ||archived.update(|v|*v = !*v))}
         {move ||{
             let trash=archived.get();
-            paged(c,"list_attachments",json!({"project_id":pid,(key):id,"archived":trash}),move |v|items(v).iter().map(|a|{
+            paged(c,"list_attachments",json!({"project_id":pid,(key):id,"archived":trash}),move |v|{
+                let list = items(v);
+                if !trash {
+                    count.set(list.len());
+                    if !list.is_empty() && !auto_opened.get_untracked() {
+                        auto_opened.set(true);
+                        open.set(true);
+                    }
+                }
+                list.iter().map(|a|{
             let file=num(a,"id");let rev=num(a,"revision");
-            view!{<div class="spread">
-                {if trash{view!{<span>{txt(a,"filename")}</span>}.into_any()}else{view!{<a download href=format!("/api/v1/attachments/{file}")>{txt(a,"filename")}</a>}.into_any()}}
-                {icon_action(if trash{"history"}else{"archive"},if trash{c.t("Restore","Восстановить")}else{c.t("Archive","В архив")},move ||c.change(if trash{"restore_attachment"}else{"archive_attachment"},json!({"project_id":pid,"attachment_id":file,"expected_revision":rev})))}
+            let filename = txt(a, "filename");
+            let size = format_size(num(a, "size").max(0) as u64);
+            view!{<div class="attachment-item stack tight">
+                {(!trash).then(||attachment_thumb(file, filename.clone()))}
+                <div class="spread">
+                    {if trash{view!{<span>{filename}</span>}.into_any()}else{view!{<a download href=format!("/api/v1/attachments/{file}")>{filename}</a>}.into_any()}}
+                    <small>{size}</small>
+                    {icon_action(if trash{"history"}else{"archive"},if trash{c.t("Restore","Восстановить")}else{c.t("Archive","В архив")},move ||c.change(if trash{"restore_attachment"}else{"archive_attachment"},json!({"project_id":pid,"attachment_id":file,"expected_revision":rev})))}
+                </div>
             </div>}
-        }).collect_view().into_any())}}
-        <form class="stack" on:submit=move |e|{
-            let f=form(e);
-            let Ok(file)=f.get("file").dyn_into::<web_sys::File>()else{return;};
-            let name=js_sys::encode_uri_component(&file.name()).as_string().unwrap_or_default();
-            let path=format!("/api/v1/attachments?project_id={pid}&{key}={id}&filename={name}");
-            let csrf=c.me.with_untracked(|m|txt(m,"csrf"));
-            if c.busy.get_untracked(){return;}
-            c.busy.set(true);
-            spawn_local(async move{
-                let req=gloo_net::http::Request::post(&path).header("X-CSRF-Token",&csrf).body(file);
-                let ok=match req {Ok(r)=>r.send().await.is_ok_and(|r|r.ok()),Err(_)=>false};
-                c.busy.set(false);
-                if ok{c.refresh();}else{c.error.set(c.t("Upload failed. Check size and access.","Не удалось загрузить. Проверьте размер и права доступа.").into());}
-            });
-        }>
-            <input class="ak-input" name="file" aria-label=c.t("Choose file","Выбрать файл") type="file" required/>
+        }).collect_view().into_any()})}}
+        <form class="stack dropzone" class:over=move || drag_over.get()
+            on:dragover=move |e: web_sys::DragEvent| {
+                if e.data_transfer().is_some() {
+                    e.prevent_default();
+                    drag_over.set(true);
+                }
+            }
+            on:dragleave=move |_| drag_over.set(false)
+            on:drop=move |e: web_sys::DragEvent| {
+                e.prevent_default();
+                drag_over.set(false);
+                if let Some(dt) = e.data_transfer() {
+                    let files = extract_transfer_files(&dt);
+                    if !files.is_empty() {
+                        e.stop_propagation();
+                        do_upload(files);
+                    }
+                }
+            }
+            on:paste=move |e: web_sys::ClipboardEvent| {
+                if let Some(dt) = e.clipboard_data() {
+                    let files = extract_transfer_files(&dt);
+                    if !files.is_empty() {
+                        e.prevent_default();
+                        e.stop_propagation();
+                        do_upload(files);
+                    }
+                }
+            }
+            on:submit=move |e|{
+                e.prevent_default();
+                let form_el = e.target().unwrap().unchecked_into::<HtmlFormElement>();
+                if let Ok(Some(input)) = form_el.query_selector("input[type=file]")
+                    && let Ok(input) = input.dyn_into::<web_sys::HtmlInputElement>()
+                    && let Some(list) = input.files()
+                {
+                    let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+                    input.set_value("");
+                    do_upload(files);
+                }
+            }>
+            <small class="dropzone-hint">{c.t("Drop screenshots or files here, paste with Ctrl+V, or choose files","Перетащите скриншоты или файлы, вставьте через Ctrl+V или выберите файлы")}</small>
+            <input class="ak-input" name="file" aria-label=c.t("Choose file","Выбрать файл") type="file" multiple required/>
             {icon_submit(c,"upload",c.t("Upload file","Загрузить файл"))}
         </form>
     </div></details>}.into_any()

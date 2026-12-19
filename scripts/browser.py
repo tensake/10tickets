@@ -132,7 +132,7 @@ def test(root, port):
         a.find('#menu[aria-expanded="true"]')
         a.click('#rail a[href$="/tickets"]')
         a.find('#menu[aria-expanded="false"]')
-        a.find("#board")
+        a.find(".ticket-results")
         a.fits()
         a.viewport(1366)
         a.find('#menu[aria-expanded="true"]')

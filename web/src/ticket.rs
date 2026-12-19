@@ -107,6 +107,51 @@ fn editor(c: Ctx, t: V, editing: RwSignal<bool>) -> AnyView {
         },
     )
 }
+#[derive(Clone)]
+struct PendingFile {
+    id: u64,
+    name: String,
+    size: u64,
+    preview: RwSignal<String>,
+    file: send_wrapper::SendWrapper<web_sys::File>,
+}
+
+fn queue_files(
+    pending: RwSignal<Vec<PendingFile>>,
+    next_id: RwSignal<u64>,
+    files: Vec<web_sys::File>,
+) {
+    for file in files {
+        let fid = next_id.get_untracked().wrapping_add(1);
+        next_id.set(fid);
+        let name = records::normalized_filename(&file, fid as usize);
+        let size = file.size().max(0.0) as u64;
+        let preview = RwSignal::new(String::new());
+        if file.type_().starts_with("image/") || records::is_image_name(&name) {
+            let blob: web_sys::Blob = file.clone().into();
+            spawn_local(async move {
+                if let Some(data) = records::preview_blob(blob).await.as_string()
+                    && !data.is_empty()
+                    && !preview.is_disposed()
+                {
+                    preview.set(data);
+                }
+            });
+        }
+        pending.update(|list| {
+            if list.len() < 16 {
+                list.push(PendingFile {
+                    id: fid,
+                    name,
+                    size,
+                    preview,
+                    file: send_wrapper::SendWrapper::new(file),
+                });
+            }
+        });
+    }
+}
+
 fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> AnyView {
     let id = num(t, "id");
     let rev = num(t, "revision");
@@ -170,8 +215,45 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
     let original = t.clone();
     let description = RwSignal::new(txt(t, "description"));
     let criteria = rows(t, "criteria");
+    let pending_files = RwSignal::new(Vec::<PendingFile>::new());
+    let next_file_id = RwSignal::new(0u64);
+    let drop_over = RwSignal::new(false);
+    let pid = c.pid();
     view!{
-        <form class="stack ticket-form" id=if new{"new-ticket"}else{"edit-ticket"} on:submit=move |e|{
+        <form class="stack ticket-form" class:drop-active=move || new && drop_over.get() id=if new{"new-ticket"}else{"edit-ticket"}
+            on:dragover=move |e: web_sys::DragEvent| {
+                if new && e.data_transfer().is_some() {
+                    e.prevent_default();
+                    drop_over.set(true);
+                }
+            }
+            on:dragleave=move |_| {
+                if new {
+                    drop_over.set(false);
+                }
+            }
+            on:drop=move |e: web_sys::DragEvent| {
+                if new {
+                    e.prevent_default();
+                    drop_over.set(false);
+                    if let Some(dt) = e.data_transfer() {
+                        let files = records::extract_transfer_files(&dt);
+                        if !files.is_empty() {
+                            queue_files(pending_files, next_file_id, files);
+                        }
+                    }
+                }
+            }
+            on:paste=move |e: web_sys::ClipboardEvent| {
+                if new && let Some(dt) = e.clipboard_data() {
+                    let files = records::extract_transfer_files(&dt);
+                    if !files.is_empty() {
+                        e.prevent_default();
+                        queue_files(pending_files, next_file_id, files);
+                    }
+                }
+            }
+            on:submit=move |e|{
             let f=form(e);
             let mut values=rows(&original,"criteria");
             for (i,v) in values.iter_mut().enumerate(){
@@ -181,14 +263,29 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
             }
             values.retain(|v|!v.is_null());
             values.extend(split(&f,"criteria",'\n').into_iter().map(V::String));
-            let mut v=json!({"project_id":c.pid(),"title":val(&f,"title"),"description":val(&f,"description"),"type":val(&f,"type"),"status":val(&f,"status"),
+            let mut v=json!({"project_id":pid,"title":val(&f,"title"),"description":val(&f,"description"),"type":val(&f,"type"),"status":val(&f,"status"),
                 "priority":int(&f,"priority"),"assignee_id":int(&f,"assignee_id"),"estimate":int(&f,"estimate"),"parent_id":int(&f,"parent_id"),
                 "labels":split(&f,"labels",','),"links":split(&f,"links",'\n'),"milestone_id":int(&f,"milestone_id"),"due_at":due(&f),"criteria":values});
             if val(&f,"due_at")==due_date(&original){v["due_at"]=original["due_at"].clone();}
             if new{
+                let queued: Vec<web_sys::File> = pending_files
+                    .with_untracked(|list| list.iter().map(|item| (*item.file).clone()).collect());
                 c.submit("create_ticket",v,move |ticket|{
+                    let tid = num(&ticket, "id");
                     c.filter.update(|f|f["new"]=V::Null);
-                    c.go(&format!("ticket/{}",ticket["id"]));
+                    if queued.is_empty() {
+                        c.go(&format!("ticket/{tid}"));
+                    } else {
+                        c.busy.set(true);
+                        spawn_local(async move {
+                            let (_, failed) = records::upload_files(c, pid, "ticket_id", tid, queued).await;
+                            c.busy.set(false);
+                            if failed > 0 {
+                                c.error.set(c.t("Ticket created, but some attachments failed to upload.", "Задача создана, но часть вложений не удалось загрузить.").into());
+                            }
+                            c.go(&format!("ticket/{tid}"));
+                        });
+                    }
                 });
             }else{
                 c.submit("update_ticket",request(c,id,rev,v),move |_|{
@@ -205,6 +302,54 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
                 <details><summary>{c.t("Preview","Предпросмотр")}</summary>{move ||md(c,description.get())}</details>
                 {new.then(||library::saved(c,Some(description)))}
             </div>
+            {new.then(||view!{
+                <div class="stack tight dropzone create-dropzone" class:over=move || drop_over.get()>
+                    <div class="spread">
+                        <span class="dropzone-label">{icon("attachment")}{c.t("Screenshots & attachments","Скриншоты и вложения")}</span>
+                        <label class="inline-action pick-files">
+                            <input type="file" multiple accept="image/*,*/*" aria-label=c.t("Add screenshots or files","Добавить скриншоты или файлы")
+                                on:change=move |e| {
+                                    let el = event_target::<web_sys::HtmlInputElement>(&e);
+                                    if let Some(list) = el.files() {
+                                        let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+                                        queue_files(pending_files, next_file_id, files);
+                                    }
+                                    el.set_value("");
+                                }/>
+                            {icon("upload")}{c.t("Choose files","Выбрать файлы")}
+                        </label>
+                    </div>
+                    <small class="dropzone-hint">{c.t("Drag and drop screenshots or files here, or paste from clipboard (Ctrl+V).","Перетащите скриншоты или файлы сюда либо вставьте из буфера обмена (Ctrl+V).")}</small>
+                    {move || {
+                        let items = pending_files.get();
+                        (!items.is_empty()).then(|| view!{
+                            <div class="pending-files">
+                                {items.into_iter().map(|item| {
+                                    let fid = item.id;
+                                    let preview = item.preview;
+                                    let fname = item.name.clone();
+                                    let fsize = records::format_size(item.size);
+                                    view! {
+                                        <div class="pending-file">
+                                            {move || {
+                                                let src = preview.get();
+                                                (!src.is_empty()).then(|| view!{<img class="attachment-thumb" src=src alt=fname.clone()/>})
+                                            }}
+                                            <div class="pending-file-meta">
+                                                <span class="pending-file-name">{item.name}</span>
+                                                <small>{fsize}</small>
+                                            </div>
+                                            <button type="button" class="remove-pending" aria-label=c.t("Remove","Удалить") on:click=move |_| {
+                                                pending_files.update(|list| list.retain(|f| f.id != fid));
+                                            }>{icon("close")}</button>
+                                        </div>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        })
+                    }}
+                </div>
+            })}
             <div class="duo">
                 {pick("type",c.t("Type","Тип"),types,if new{"Task".into()}else{txt(t,"type")})}
                 {pick("status",c.t("Status","Статус"),statuses,status)}
@@ -350,8 +495,75 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
             let data = t.clone();
             let reports = rows(&t, "reports");
             let ticket_type = label(c, &txt(&t, "type"));
+            let page_drop = RwSignal::new(false);
+            let upload_status = RwSignal::new(String::new());
+            let attach_now = move |files: Vec<web_sys::File>| {
+                if archived || files.is_empty() || c.busy.get_untracked() {
+                    return;
+                }
+                c.busy.set(true);
+                upload_status.set(c.t("Uploading attachments…", "Загрузка вложений…").into());
+                spawn_local(async move {
+                    let (ok, failed) = records::upload_files(c, pid, "ticket_id", id, files).await;
+                    c.busy.set(false);
+                    if !upload_status.is_disposed() {
+                        upload_status.set(String::new());
+                    }
+                    if failed > 0 {
+                        c.error.set(
+                            c.t(
+                                "Upload failed. Check size and access.",
+                                "Не удалось загрузить. Проверьте размер и права доступа.",
+                            )
+                            .into(),
+                        );
+                    }
+                    if ok > 0 {
+                        c.refresh();
+                    }
+                });
+            };
             view!{
-            <div class="ticket-page">
+            <div class="ticket-page" class:drop-active=move || !archived && page_drop.get()
+                on:dragover=move |e: web_sys::DragEvent| {
+                    if !archived && e.data_transfer().is_some() {
+                        e.prevent_default();
+                        page_drop.set(true);
+                    }
+                }
+                on:dragleave=move |e: web_sys::DragEvent| {
+                    if e.related_target().is_none() {
+                        page_drop.set(false);
+                    }
+                }
+                on:drop=move |e: web_sys::DragEvent| {
+                    if !archived {
+                        e.prevent_default();
+                        page_drop.set(false);
+                        if let Some(dt) = e.data_transfer() {
+                            let files = records::extract_transfer_files(&dt);
+                            if !files.is_empty() {
+                                attach_now(files);
+                            }
+                        }
+                    }
+                }
+                on:paste=move |e: web_sys::ClipboardEvent| {
+                    if !archived && let Some(dt) = e.clipboard_data() {
+                        let files = records::extract_transfer_files(&dt);
+                        if !files.is_empty() {
+                            e.prevent_default();
+                            attach_now(files);
+                        }
+                    }
+                }>
+                {move || (!archived && page_drop.get()).then(||view!{
+                    <div class="ticket-drop-banner">{icon("upload")}{c.t("Drop screenshots or files to attach to this ticket","Перетащите скриншоты или файлы, чтобы прикрепить к задаче")}</div>
+                })}
+                {move || {
+                    let status = upload_status.get();
+                    (!status.is_empty()).then(||view!{<div class="sync" role="status">{status}</div>})
+                }}
                 <div class="spread ticket-actions">
                     {back(c)}
                     {if archived{
@@ -388,6 +600,7 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
                     </div>
                     <div class="stack ticket-side">
                         {properties(c,&t)}
+                        {github_panel(c,&t)}
                         {relations(c,&t)}
                         {records::attachments(c,"ticket_id",id)}
                         <details class="panel" open=claim || !reports.is_empty()>
@@ -399,16 +612,7 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
                                 {if claim{report(c,id,rev)}else if reports.is_empty(){view!{<small>{c.t("Claim a ready ticket to record progress.","Возьмите доступную задачу для отчёта.")}</small>}.into_any()}else{().into_any()}}
                             </div>
                         </details>
-                        <details class="panel">
-                            <summary>{icon("history")}{c.t("History","История")}</summary>
-                            {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id}),move |h|items(&h).iter().map(|r|{
-                                let version=num(r,"revision");
-                                view!{<details><summary>"v"{version}" · "{actor(r)}" · "{board::event_name(c,&txt(r,"action"))}</summary>
-                                    <small>{event_time(r)}</small><p>{txt(&r["snapshot"],"title")}</p>{md(c,txt(&r["snapshot"],"description"))}
-                                    {(rev!=version).then(||icon_action("history",c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version}))))}
-                                </details>}
-                            }).collect_view().into_any())}
-                        </details>
+                        {history_panel(c, pid, id, rev)}
                     </div>
                 </div>
             </div>
@@ -416,9 +620,386 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
         },
     )
 }
+fn priority_name(c: Ctx, v: &V) -> String {
+    let n = num(v, "priority").clamp(0, 4) as usize;
+    board::priorities(c)[n].1.clone()
+}
+
+fn history_diffs(c: Ctx, snap: &V, prev: Option<&V>) -> Vec<(String, String)> {
+    let Some(old) = prev else {
+        return vec![];
+    };
+    let mut diffs = Vec::new();
+    if txt(old, "status") != txt(snap, "status") {
+        diffs.push((
+            c.t("Status", "Статус").into(),
+            format!(
+                "{} → {}",
+                label(c, &txt(old, "status")),
+                label(c, &txt(snap, "status"))
+            ),
+        ));
+    }
+    if num(old, "priority") != num(snap, "priority") {
+        diffs.push((
+            c.t("Priority", "Приоритет").into(),
+            format!("{} → {}", priority_name(c, old), priority_name(c, snap)),
+        ));
+    }
+    if txt(old, "type") != txt(snap, "type") {
+        diffs.push((
+            c.t("Type", "Тип").into(),
+            format!(
+                "{} → {}",
+                label(c, &txt(old, "type")),
+                label(c, &txt(snap, "type"))
+            ),
+        ));
+    }
+    if txt(old, "title") != txt(snap, "title") {
+        diffs.push((
+            c.t("Title", "Название").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if txt(old, "description") != txt(snap, "description") {
+        diffs.push((
+            c.t("Description", "Описание").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["assignee_id"] != snap["assignee_id"] {
+        let fmt = |v: &V| {
+            v["assignee_id"]
+                .as_i64()
+                .map(|uid| format!("#{uid}"))
+                .unwrap_or_else(|| c.t("Unassigned", "Не назначено").into())
+        };
+        diffs.push((
+            c.t("Assignee", "Исполнитель").into(),
+            format!("{} → {}", fmt(old), fmt(snap)),
+        ));
+    }
+    if old["labels"] != snap["labels"] {
+        let now_labels = strings(snap, "labels", ", ");
+        diffs.push((
+            c.t("Label", "Метки").into(),
+            if now_labels.is_empty() {
+                c.t("Cleared", "Очищено").into()
+            } else {
+                now_labels
+            },
+        ));
+    }
+    if old["due_at"] != snap["due_at"] {
+        let before = due_date(old);
+        let after = due_date(snap);
+        diffs.push((
+            c.t("Due date", "Срок").into(),
+            format!(
+                "{} → {}",
+                if before.is_empty() { "—" } else { &before },
+                if after.is_empty() { "—" } else { &after }
+            ),
+        ));
+    }
+    if old["estimate"] != snap["estimate"] {
+        let fmt = |v: &V| {
+            v["estimate"]
+                .as_i64()
+                .map(|m| format!("{m}m"))
+                .unwrap_or_else(|| "—".into())
+        };
+        diffs.push((
+            c.t("Estimate · min", "Оценка · мин").into(),
+            format!("{} → {}", fmt(old), fmt(snap)),
+        ));
+    }
+    if old["milestone_id"] != snap["milestone_id"] {
+        diffs.push((
+            c.t("Milestone", "Этап").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["criteria"] != snap["criteria"] {
+        diffs.push((
+            c.t("Acceptance criteria", "Критерии приёмки").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["links"] != snap["links"] || old["relations"] != snap["relations"] {
+        diffs.push((
+            c.t("Links", "Связи").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    diffs
+}
+
+fn history_panel(c: Ctx, pid: i64, id: i64, rev: i64) -> AnyView {
+    view! {
+        <details class="panel history-panel">
+            <summary>{icon("history")}{c.t("History","История")}</summary>
+            {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id,"limit":50}),move |h|{
+                let entries = items(&h);
+                if entries.is_empty() {
+                    return empty(c, c.t("No changes yet.", "Изменений пока нет."));
+                }
+                view! {
+                    <ol class="history-timeline">
+                        {entries.iter().enumerate().map(|(i, r)|{
+                            let version = num(r, "revision");
+                            let is_current = version == rev;
+                            let snap = &r["snapshot"];
+                            let prev = entries.get(i + 1).map(|p| &p["snapshot"]);
+                            let diffs = history_diffs(c, snap, prev);
+                            let action_name = board::event_name(c, &txt(r, "action"));
+                            let snap_title = txt(snap, "title");
+                            let snap_desc = txt(snap, "description");
+                            let snap_status = label(c, &txt(snap, "status"));
+                            let snap_type = label(c, &txt(snap, "type"));
+                            let snap_priority = priority_name(c, snap);
+                            let when = timestamp(&r["created_at"]);
+                            view! {
+                                <li class="history-item" class:current=is_current>
+                                    <details class="history-entry">
+                                        <summary class="history-summary">
+                                            <span class="history-head">
+                                                <span class="history-rev">"v"{version}</span>
+                                                <span class="history-action">{action_name}</span>
+                                                {is_current.then(||view!{<Badge tone=Tone::Info>{c.t("Current","Текущая")}</Badge>})}
+                                            </span>
+                                            <span class="history-meta">
+                                                {actor(r)}
+                                                <time>{when}</time>
+                                            </span>
+                                        </summary>
+                                        <div class="history-body stack tight">
+                                            {(!diffs.is_empty()).then(||view!{
+                                                <ul class="history-diffs">
+                                                    {diffs.into_iter().map(|(field, change)|view!{
+                                                        <li><span class="diff-field">{field}</span><span class="diff-val">{change}</span></li>
+                                                    }).collect_view()}
+                                                </ul>
+                                            })}
+                                            <div class="history-snapshot stack tight">
+                                                <div class="line history-badges">
+                                                    <Badge>{snap_status}</Badge>
+                                                    <Badge>{snap_type}</Badge>
+                                                    <Badge>{snap_priority}</Badge>
+                                                </div>
+                                                <strong class="history-title">{snap_title}</strong>
+                                                {(!snap_desc.trim().is_empty()).then(||view!{
+                                                    <div class="history-desc">{md(c, snap_desc)}</div>
+                                                })}
+                                            </div>
+                                            {(!is_current).then(||view!{
+                                                <div class="history-footer">
+                                                    {icon_action("history",c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version})))}
+                                                </div>
+                                            })}
+                                        </div>
+                                    </details>
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ol>
+                }.into_any()
+            })}
+        </details>
+    }.into_any()
+}
+
 fn event_time(v: &V) -> String {
     format!(" · {}", timestamp(&v["created_at"]))
 }
+fn parse_github_url(url: &str) -> Option<(&'static str, String, String)> {
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("http://github.com/"))?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let repo = format!("{}/{}", parts[0], parts[1]);
+    let ref_part = parts[3].split(['?', '#']).next().unwrap_or("");
+    if ref_part.is_empty() {
+        return None;
+    }
+    match parts[2] {
+        "pull" => Some(("pr", repo, format!("PR #{ref_part}"))),
+        "issues" => Some(("issue", repo, format!("Issue #{ref_part}"))),
+        "commit" => Some((
+            "commit",
+            repo,
+            format!("Commit {}", &ref_part[..ref_part.len().min(7)]),
+        )),
+        _ => None,
+    }
+}
+
+fn branch_slug(key: &str, title: &str) -> String {
+    let mut slug = key.to_ascii_lowercase();
+    let mut last_dash = false;
+    let mut added = 0usize;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if added == 0 {
+                slug.push('-');
+            }
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+            added += 1;
+            if added >= 36 {
+                break;
+            }
+        } else if !last_dash && added > 0 {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    slug.trim_end_matches('-').to_string()
+}
+
+fn github_panel(c: Ctx, t: &V) -> AnyView {
+    let id = num(t, "id");
+    let rev = num(t, "revision");
+    let archived = yes(t, "archived");
+    let key = txt(t, "key");
+    let title = txt(t, "title");
+    let branch = branch_slug(&key, &title);
+    let existing_links: Vec<String> = rows(t, "links")
+        .iter()
+        .filter_map(V::as_str)
+        .map(String::from)
+        .collect();
+    let gh_rows = rows(t, "github_links");
+    // Merge structured webhook links with any manually added GitHub URLs in `links`.
+    let mut entries: Vec<(String, String, String, String, String, String)> = gh_rows
+        .iter()
+        .map(|g| {
+            let kind = txt(g, "kind");
+            let ref_id = txt(g, "ref_id");
+            let label_text = match kind.as_str() {
+                "pr" => format!("PR #{ref_id}"),
+                "issue" => format!("Issue #{ref_id}"),
+                _ => format!("Commit {ref_id}"),
+            };
+            (
+                label_text,
+                txt(g, "repo"),
+                txt(g, "title"),
+                txt(g, "url"),
+                txt(g, "state"),
+                txt(g, "branch"),
+            )
+        })
+        .collect();
+    for url in &existing_links {
+        if entries.iter().any(|(_, _, _, u, _, _)| u == url) {
+            continue;
+        }
+        if let Some((_, repo, label_text)) = parse_github_url(url) {
+            entries.push((
+                label_text,
+                repo,
+                String::new(),
+                url.clone(),
+                String::new(),
+                String::new(),
+            ));
+        }
+    }
+    let copied = RwSignal::new(false);
+    let copy_branch = branch.clone();
+    let pid = c.pid();
+    let links_for_submit = existing_links.clone();
+    view! {
+        <section class="panel stack github-panel">
+            <h2>{icon("github")}{c.t("GitHub","GitHub")}</h2>
+            {if entries.is_empty() {
+                view!{<small>{c.t("No pull requests or commits linked yet.","PR и коммиты пока не привязаны.")}</small>}.into_any()
+            } else {
+                view!{<div class="stack tight github-list">
+                    {entries.into_iter().map(|(label_text, repo, item_title, url, state, br)| {
+                        let tone = match state.as_str() {
+                            "merged" => Tone::Success,
+                            "open" => Tone::Info,
+                            "closed" => Tone::Danger,
+                            _ => Tone::Neutral,
+                        };
+                        let state_label = match state.as_str() {
+                            "merged" => c.t("Merged", "Слит"),
+                            "open" => c.t("Open", "Открыт"),
+                            "draft" => c.t("Draft", "Черновик"),
+                            "closed" => c.t("Closed", "Закрыт"),
+                            "pushed" => c.t("Commit", "Коммит"),
+                            _ => "",
+                        };
+                        view! {
+                            <a class="github-item" href=url rel="noreferrer" target="_blank">
+                                <span class="github-item-head">
+                                    {icon("git-pr")}
+                                    <strong>{label_text}</strong>
+                                    {(!state_label.is_empty()).then(||view!{<Badge tone=tone>{state_label}</Badge>})}
+                                </span>
+                                {(!item_title.is_empty()).then(||view!{<span class="github-item-title">{item_title}</span>})}
+                                <small>{repo}{(!br.is_empty()).then(||format!(" · {br}"))}</small>
+                            </a>
+                        }
+                    }).collect_view()}
+                </div>}.into_any()
+            }}
+            <div class="github-branch">
+                <code title=c.t("Suggested branch name","Рекомендуемое имя ветки")>{branch}</code>
+                <button type="button" class="copy-branch" aria-label=c.t("Copy branch name","Скопировать имя ветки") on:click=move |_| {
+                    let clip = window().navigator().clipboard();
+                    let _ = clip.write_text(&copy_branch);
+                    copied.set(true);
+                    set_timeout(move || { let _ = copied.try_set(false); }, std::time::Duration::from_secs(2));
+                }>{move || if copied.get() { icon("check") } else { icon("copy") }}</button>
+            </div>
+            {(!archived).then(||view!{
+                <details>
+                    <summary>{icon("plus")}{c.t("Link PR or commit","Привязать PR или коммит")}</summary>
+                    <form class="stack tight" on:submit=move |e|{
+                        let f = form(e);
+                        let raw = val(&f, "gh_url").trim().to_string();
+                        if raw.is_empty() { return; }
+                        let mut next_links = links_for_submit.clone();
+                        let pid_now = pid;
+                        spawn_local(async move {
+                            let resolved = if let Some(num_str) = raw.strip_prefix('#').filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+                                match c.call("get_project_context", json!({"project_id": pid_now, "fields": ["repository"]})).await {
+                                    Ok(ctx) => {
+                                        let repo = txt(&ctx, "repository").trim_end_matches('/').trim_end_matches(".git").to_string();
+                                        if repo.starts_with("https://github.com/") || repo.starts_with("http://github.com/") {
+                                            format!("{repo}/pull/{num_str}")
+                                        } else {
+                                            c.error.set(c.t("Set a GitHub repository URL in Project Settings or paste the full PR URL.", "Укажите GitHub-репозиторий в настройках проекта или вставьте полный URL PR.").into());
+                                            return;
+                                        }
+                                    }
+                                    Err(err) => { c.error.set(err); return; }
+                                }
+                            } else {
+                                raw
+                            };
+                            if !next_links.contains(&resolved) {
+                                next_links.push(resolved);
+                            }
+                            change(c, "update_ticket", id, rev, json!({"links": next_links}));
+                        });
+                    }>
+                        <input class="ak-input" name="gh_url" placeholder=c.t("https://github.com/…/pull/12 or #12","https://github.com/…/pull/12 или #12") aria-label=c.t("GitHub PR or commit URL","URL PR или коммита GitHub") required/>
+                        {icon_submit(c, "link", c.t("Link to ticket","Привязать к задаче"))}
+                    </form>
+                </details>
+            })}
+        </section>
+    }.into_any()
+}
+
 fn relations(c: Ctx, t: &V) -> AnyView {
     let id = num(t, "id");
     let rev = num(t, "revision");

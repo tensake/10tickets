@@ -354,6 +354,7 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "transfer_project"
             | "revoke_invite"
             | "create_webhook"
+            | "update_webhook"
             | "disable_webhook"
             | "test_webhook"
             | "replay_webhook"
@@ -909,7 +910,8 @@ fn manage(
             tx.execute("DELETE FROM recovery_codes WHERE user_id=?", [u])?;
             json!({"recovery_code":recovery(tx,u)?})
         }
-        "create_webhook" | "disable_webhook" | "test_webhook" | "replay_webhook" => {
+        "create_webhook" | "update_webhook" | "disable_webhook" | "test_webhook"
+        | "replay_webhook" => {
             return crate::collab::manage_hook(tx, a, op, v, trusted_webhooks);
         }
         "configure_github_integration" => {

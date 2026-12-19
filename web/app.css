@@ -733,6 +733,18 @@ summary .user-photo, .presence .user-photo { margin-inline-end:.42rem; }
 .github-branch .copy-branch { display:grid; place-items:center; flex:none; color:var(--dim); }
 .github-branch .copy-branch:hover { color:var(--ak-accent); }
 .github-endpoint .secret { margin-block:.25rem 0; padding:.6rem .75rem; font-size:.78rem; }
+.webhook-events {
+    border:1px solid var(--line); border-radius:var(--ak-radius);
+    padding:.65rem .8rem; margin:0; background:var(--soft);
+}
+.webhook-events legend { font-size:.82rem; font-weight:600; color:var(--dim); padding-inline:.25rem; }
+.webhook-card {
+    padding:.8rem; border-radius:var(--ak-radius); background:var(--soft);
+    border:1px solid var(--line); gap:.65rem;
+}
+.webhook-url { display:inline-flex; align-items:center; gap:.45rem; flex-wrap:wrap; font-size:.84rem; }
+.discord-avatar-preview img { width:2rem; height:2rem; border-radius:50%; object-fit:cover; }
+.tickets .disclosure { display:inline-flex; align-items:center; gap:.45rem; }
 .tickets .ticket-side .duo { grid-template-columns:minmax(0,1fr); }
 .ticket-side .ak-input[type=file] { width:100%; font-size:.85rem; }
 .ticket-page .ak-button { gap:.4rem; }

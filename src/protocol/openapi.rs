@@ -298,9 +298,15 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
     ),
     (
         "create_webhook",
-        "Register a signed project destination.",
+        "Register a signed or Discord embed project webhook with optional event filters.",
         SessionWrite,
-        "project_id url password otp?",
+        "project_id url format? events? bot_name? avatar_url? password otp?",
+    ),
+    (
+        "update_webhook",
+        "Update event filters, bot display name or avatar URL for an active webhook.",
+        SessionWrite,
+        "project_id webhook_id events? bot_name? avatar_url? password otp?",
     ),
     (
         "disable_webhook",
@@ -449,6 +455,13 @@ fn render() -> Value {
             fields["density"]["enum"] = json!(["compact", "comfortable"]);
             fields["snow"]["enum"] = json!(["auto", "on", "off"]);
             fields["profile_color"] = json!({"type":"string","maxLength":7});
+        }
+        if name == "create_webhook" {
+            fields["format"] = json!({"type":"string","enum":["standard","discord"]});
+            fields["events"] = json!({"type":"array","items":{"type":"string"}});
+        }
+        if name == "update_webhook" {
+            fields["events"] = json!({"type":"array","items":{"type":"string"}});
         }
         paths[format!("/api/v1/{name}")] = json!({"post":operation(name,summary,access,input)});
     }

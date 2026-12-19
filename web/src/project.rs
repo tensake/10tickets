@@ -306,6 +306,7 @@ fn project_settings(c: Ctx, pid: i64) -> AnyView {
                     </section>}).collect_view()}
                 {admin.then(||workflow(c,&p))}
                 {admin.then(||github_settings(c,pid))}
+                {admin.then(||hooks::discord(c))}
                 {admin.then(||hooks::hooks(c))}
                 {portable::panel(c,admin)}
             </div>

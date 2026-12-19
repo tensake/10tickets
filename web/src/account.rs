@@ -15,6 +15,10 @@ pub fn reauth(c: Ctx) -> AnyView {
     let enabled = c.me.with_untracked(|v| yes(&v["user"], "totp"));
     view! { {password(c,false)} {enabled.then(||otp(c,true))} }.into_any()
 }
+pub fn token_request(f: &FormData, mode: &str) -> V {
+    confirmed(f, json!({"label":val(f,"label"),"mode":mode}))
+}
+
 pub fn confirmed(f: &FormData, mut v: V) -> V {
     v["password"] = val(f, "password").into();
     if !val(f, "otp").is_empty() {
@@ -150,7 +154,7 @@ fn authentication(c: Ctx) -> AnyView {
                 }).collect_view().into_any())}
                 <form class="stack" id="create-token" on:submit=move |e|{
                     let f=form(e);
-                    c.submit("create_token",confirmed(&f,json!({"label":val(&f,"label"),"mode":val(&f,"mode")})),move |v|{
+                    c.submit("create_token",token_request(&f,&val(&f,"mode")),move |v|{
                         c.show_secret(c.t("Personal token","Личный токен"),&txt(&v,"token"));reset_form("create-token");c.refresh();
                     });
                 }>

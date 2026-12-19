@@ -7,12 +7,42 @@ labelled Codex, not a separate account or proof of a running process.
 
 ## Connection
 
+### Connect Agent
+
+**Connect Agent** appears beside Search when your account has no active
+personal tokens. The robot icon opens the same dialog on narrow screens.
+If you already have a token, including a read-only one, use manual setup
+below to add another agent. Revoking the last token brings the button back.
+
+Open **Connect Agent** and choose a label you will recognize in the activity
+log. Confirm your password and enter a fresh one-time code if enabled.
+**Create token & copy prompt** registers
+a normal read/write personal token. The preview keeps `[TOKEN]`. Only the
+clipboard copy includes the secret. Use HTTPS or localhost for clipboard access.
+
+Paste it only into an agent you trust with your account's project access.
+Your clipboard manager, chat history and model provider may retain the token.
+If you need read-only access or want to keep the credential out of chat, use
+manual setup below. Revoke access under **Settings → Authentication → Personal tokens**.
+
+**Copy again** uses the same credential until the dialog closes, including
+after a clipboard failure. Closing forgets the secret in the dialog. It does
+not revoke the token or erase the clipboard.
+
+The prompt asks the client to preserve existing settings, configure its own
+MCP connection and verify it with `list_projects`. A client may need a restart
+or manual configuration. No skill is required. The server advertises the
+workflow at discovery and in tool descriptions. Use **Workspace → Settings**
+on a project for its instructions, repository and constraints.
+
+### Manual setup
+
 1. Sign in, select your name in the sidebar and open
    **Authentication → Personal tokens**. Create a token named
    `Codex`. Start with **Read only** for discovery, or choose **Read/write** for
    triage and claims. Confirm your password and second factor if enabled.
 2. Save the one-time secret in your harness's secret store. Use a separate
-   named token per integration. Never send a token in a URL, prompt or ticket.
+   named token per integration. Keep it out of URLs, repositories and tickets.
 3. Configure the harness's **Streamable HTTP** transport. These are the exact
    connection properties, not an editor-specific configuration file:
 
@@ -30,6 +60,37 @@ labelled Codex, not a separate account or proof of a running process.
    and forward Authorization and MCP headers. If the client sends Origin,
    it must match too. Cookies alone cannot authenticate MCP. Don't forward
    credentials on redirects, including to repository links in ticket data.
+
+### Client examples
+
+These examples assume the client process can read `TEN_TICKETS_TOKEN`.
+Use the URL from the preview in place of the example origin. Merge the entry
+into your existing settings.
+
+[Codex](https://developers.openai.com/codex/mcp/) in `~/.codex/config.toml`
+
+```toml
+[mcp_servers.tentickets]
+url = "https://tickets.example.com/mcp"
+bearer_token_env_var = "TEN_TICKETS_TOKEN"
+```
+
+[OpenCode 2.5](https://opencode.ai/docs/mcp-servers/) in `~/.config/opencode/opencode.json`
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "tentickets": {
+        "type": "remote",
+        "url": "https://tickets.example.com/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:TEN_TICKETS_TOKEN}" }
+      }
+    }
+  }
+}
+```
 
 ### Try it
 
@@ -62,8 +123,11 @@ workflow through Axum HTTP, plus the SDK's **2026-07-28** sessionless
 server/discover and tools/call with MCP-Method, MCP-Name for tool calls, and
 per-request `_meta` containing matching
 `io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`
-and `io.modelcontextprotocol/clientCapabilities`. No particular editor, hosted
-connector, OAuth flow or older HTTP+SSE transport was tested.
+and `io.modelcontextprotocol/clientCapabilities`. Local checks with Codex CLI
+0.169.0 and OpenCode 2.5.1 used isolated configs and a disposable server to
+discover tools and call `list_projects` and `get_project_context`. These checks
+cover the MCP clients. Whether a pasted prompt can install the settings depends
+on the agent and its permissions.
 
 ## Request and result shape
 
@@ -103,7 +167,7 @@ not a ticket revision or an event cursor. List attachments with
 header rather than embedding large files in model context. Credential,
 account and membership administration are not MCP tools.
 
-## Example instructions to give an external agent
+## Workflow reference
 
 > Locate the project using list_workspaces and list_projects. Read
 > get_project_context, recent get_changes and matching list_tickets. Follow

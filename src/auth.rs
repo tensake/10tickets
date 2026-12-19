@@ -257,10 +257,20 @@ fn recovery(tx: &Transaction, user: i64) -> Result<String> {
     )?;
     Ok(code)
 }
+
+fn has_tokens(tx: &Transaction, user: i64) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tokens WHERE user_id=? AND revoked_at IS NULL)",
+        [user],
+        |r| r.get(0),
+    )?)
+}
+
 fn me(tx: &Transaction, a: &Actor, secret: &str) -> Result<Value> {
     // The browser can recognize the same sign-in after reload without putting
     // a cookie, CSRF token or database credential into web storage.
     let session_key = hex::encode(digest(&format!("v1:storage:{secret}")));
+    let has_tokens = has_tokens(tx, a.user_id)?;
     let user = tx.query_row(
         "SELECT display_name,theme,locale,density,avatar,totp IS NOT NULL,navigation,
                 EXISTS(SELECT 1 FROM avatars WHERE user_id=users.id),
@@ -275,7 +285,7 @@ fn me(tx: &Transaction, a: &Actor, secret: &str) -> Result<Value> {
                 "theme":r.get::<_,String>(1)?,"locale":r.get::<_,String>(2)?,
                 "density":r.get::<_,String>(3)?,"avatar":r.get::<_,String>(4)?,
                 "totp":r.get::<_,bool>(5)?,"navigation":navigation,"has_photo":r.get::<_,bool>(7)?,"instance_admin":r.get::<_,bool>(8)?,
-                "snow":r.get::<_,String>(9)?
+                "snow":r.get::<_,String>(9)?, "has_tokens":has_tokens
             }))
         },
     )?;
@@ -830,7 +840,7 @@ fn manage(
         "revoke_token" => {
             target = id(v, "token_id")?;
             if tx.execute("UPDATE tokens SET digest=NULL,revoked_at=? WHERE user_id=? AND id=? AND revoked_at IS NULL",[now(),u,target])?!=1{return Err(Error::forbidden());}
-            json!({"ok":true})
+            json!({"ok":true,"has_tokens":has_tokens(tx, u)?})
         }
         "revoke_session" => {
             target = id(v, "session_id")?;

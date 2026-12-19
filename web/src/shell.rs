@@ -258,6 +258,7 @@ pub fn layout(c: Ctx) -> AnyView {
                         }
                     }>{icon("menu")}</button>
                     <span class="crumb">{move ||{let r=c.route.get();let name=c.project_name(r.project);format!("{name}   /   {}",label(c,&r.page))}}</span>
+                    {agent::connect(c)}
                     <form class="search" role="search" on:submit=move |e|{
                         let query=val(&form(e),"query");
                         c.filter.update(|v|v["global"]=query.into());

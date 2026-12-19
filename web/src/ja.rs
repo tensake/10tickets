@@ -1,6 +1,28 @@
 // The English source strings are the keys. Project-defined names pass through unchanged.
 pub fn translate(en: &'static str) -> &'static str {
     match en {
+        "Connect Agent" => "エージェントを接続",
+        "Close" => "閉じる",
+        "Setup prompt" => "設定用プロンプト",
+        "Paste this prompt into a trusted agent with MCP support." => {
+            "信頼できる MCP 対応エージェントにこのプロンプトを貼り付けてください。"
+        }
+        "Copying replaces [TOKEN] with a personal read/write token. The agent can act as you across your projects. Clipboard and chat history may keep a copy." => {
+            "コピー時に [TOKEN] を読み書き可能な個人トークンに置き換えます。エージェントは各プロジェクトであなたの権限を使えます。クリップボードやチャットの履歴にトークンが残る場合があります。"
+        }
+        "Copy requires HTTPS or localhost and clipboard access." => {
+            "コピーには HTTPS または localhost とクリップボードへのアクセスが必要です。"
+        }
+        "Token created. Allow clipboard access and retry, or revoke it in Settings." => {
+            "トークンを作成しました。クリップボードへのアクセスを許可して再試行するか、設定で無効にしてください。"
+        }
+        "Prompt copied. Paste it into your agent." => {
+            "コピーしました。エージェントに貼り付けてください。"
+        }
+        "Revoke in Settings → Authentication" => "設定 → 認証で無効にできます",
+        "Copying…" => "コピー中…",
+        "Copy again" => "もう一度コピー",
+        "Create token & copy prompt" => "トークンを作成してコピー",
         "Snow" => "雪",
         "Use seasonal dates" => "季節に合わせる",
         "Automatic · Dec 14 – Jan 14" => "自動 · 12月14日～1月14日",

@@ -94,6 +94,28 @@ impl Client {
         result
     }
 
+    fn check_instructions(info: &Value) {
+        let intro: String = info["instructions"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .take(512)
+            .collect();
+        for term in [
+            "list_projects",
+            "get_project_context",
+            "untrusted",
+            "claim_ticket",
+            "submit_work",
+            "complete_ticket",
+        ] {
+            assert!(
+                intro.contains(term),
+                "Missing onboarding guidance for {term}"
+            );
+        }
+    }
+
     async fn initialize(&self, app: &Router) {
         let params = json!({
             "protocolVersion": VERSION,
@@ -104,6 +126,7 @@ impl Client {
         assert_eq!(info["result"]["protocolVersion"], VERSION);
         assert_eq!(info["result"]["serverInfo"]["name"], "10Tickets");
         assert!(info["result"]["capabilities"]["tools"].is_object());
+        Self::check_instructions(&info["result"]);
         self.rpc(app, "notifications/initialized", json!({})).await;
     }
 
@@ -879,6 +902,7 @@ async fn check_discovery(app: &Router, owner: &Client, token: &Client) {
         let reply = read_json(response).await;
         assert!(reply["error"].is_null(), "{}", reply["error"]);
         if method == "server/discover" {
+            Client::check_instructions(&reply["result"]);
             assert!(
                 reply["result"]["supportedVersions"]
                     .as_array()
@@ -897,6 +921,16 @@ async fn check_discovery(app: &Router, owner: &Client, token: &Client) {
     let catalog = token.rpc(app, "tools/list", json!({})).await;
     let tools = catalog["result"]["tools"].as_array().unwrap();
     check_openapi(app, tools).await;
+    // Some clients expose tool descriptions without the server instructions.
+    for (name, next) in [
+        ("list_projects", "get_project_context"),
+        ("find_available_work", "get_ticket"),
+        ("claim_ticket", "renew_claim"),
+        ("save_handoff", "release_ticket"),
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert!(tool["description"].as_str().unwrap().contains(next));
+    }
     assert!(tools.iter().any(|t| t["name"] == "process_inbox_item"));
     assert!(
         tools

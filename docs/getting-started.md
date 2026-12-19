@@ -108,8 +108,10 @@ docker compose exec tickets cat /data/setup.key
 5. Open the bell for mentions, replies and reactions across your projects.
    **Mark all as read** clears these alerts for your account.
    Use **Ctrl/Cmd+K** to search. The 10Tickets logo returns you to Home.
-
-To connect a coding agent, start with a [read-only MCP token](mcp.md#connection).
+6. If you have no active personal tokens, **Connect Agent** beside Search
+   copies an MCP setup prompt with a new read/write token. Paste it only
+   into a trusted agent. For read-only access or setup without sharing a
+   token in chat, see [MCP setup](mcp.md).
 
 ## Verify a source checkout
 

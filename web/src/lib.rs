@@ -11,6 +11,7 @@ use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{FormData, HtmlFormElement};
 
 mod account;
+mod agent;
 mod alerts;
 mod api;
 mod board;

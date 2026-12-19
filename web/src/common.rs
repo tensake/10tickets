@@ -231,6 +231,10 @@ pub fn icon(key: &str) -> AnyView {
         "chevrons" => "M7 9l5-5 5 5M7 15l5 5 5-5",
         "menu" => "M3 4h18v16H3zM10 4v16",
         "plus" => "M12 4v16m-8-8h16",
+        "agent" => {
+            "M12 3v4M10 3h4M7 7h10q4 0 4 4v5q0 4-4 4H7q-4 0-4-4v-5q0-4 4-4ZM8.5 12v3m7-3v3M1 12v3m22-3v3"
+        }
+        "copy" => "M9 9h12v12H9zM15 6V3H3v12h3",
         "check" => "M4 12l5 5L20 6",
         "reply" => "M10 5 3 12l7 7M3 12h10q8 0 8 8",
         "edit" => "m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4",

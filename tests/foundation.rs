@@ -215,6 +215,14 @@ async fn access_rechecked_for_bearers_and_last_owner_guard() {
             200,
         )
         .await;
+    assert_eq!(
+        member.call(&app, "me", json!({}), 200).await["user"]["has_tokens"],
+        true
+    );
+    assert_eq!(
+        owner.call(&app, "me", json!({}), 200).await["user"]["has_tokens"],
+        false
+    );
     let mut bot = User {
         bearer: token["token"].as_str().unwrap().into(),
         ..Default::default()
@@ -315,6 +323,10 @@ async fn access_rechecked_for_bearers_and_last_owner_guard() {
             200,
         )
         .await;
+    assert_eq!(
+        member.call(&app, "me", json!({}), 200).await["user"]["has_tokens"],
+        false
+    );
     bot.call(&app, "list_projects", json!({}), 401).await;
     let log = owner
         .call(&app, "get_changes", json!({"project_id":2}), 200)

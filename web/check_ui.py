@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Additional release UI checks. Disposable Chrome profile, data and downloads."""
 import json
+import re
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from browser import browser, wait_for
-from local_test import PASSWORD, bootstrap, invite, scratch, server
+from local_test import ApiError, Client, PASSWORD, bootstrap, invite, scratch, server
 
 
 def press(page, text):
@@ -14,6 +15,105 @@ def press(page, text):
         """Array.from(document.querySelectorAll("summary,button")).find(
             t => t.textContent.trim() === arguments[0] && t.checkVisibility())""", text), text)
     page.command("/element/" + next(iter(item.values())) + "/click")
+
+
+def check_agent(root, port):
+    owner, _, pid = bootstrap(port)
+    with browser(root, 1366) as a:
+        a.visit(f"{owner.origin}/#/{pid}/settings/authentication")
+        a.form("#login", username="tensake", password=PASSWORD)
+        a.find("#create-token")
+        # Simulate denied access first. Keep the test credential off the system clipboard.
+        a.read("""void Object.defineProperty(navigator, "clipboard", {value:{
+          writeText: async text => {
+            if (!window.allowCopy) throw new DOMException("denied", "NotAllowedError")
+            window.copied = text
+          }
+        }})""")
+        a.find('#connect-agent.ak-button[data-variant=secondary]')
+        a.command("/goog/cdp/execute", {"cmd":"Emulation.setEmulatedMedia", "params":{
+            "features":[{"name":"prefers-reduced-motion","value":"no-preference"}]}})
+        a.command("/actions", {"actions":[{"type":"pointer","id":"mouse","actions":[
+            {"type":"pointerMove","x":0,"y":0,"origin":a.read('document.querySelector("#connect-agent")')}
+        ]}]})
+        a.find("#connect-agent:hover")
+        assert a.read('document.querySelector(".agent-pop").textContent') == "☢️"
+        wait_for(lambda: a.read('getComputedStyle(document.querySelector(".agent-pop")).opacity === "1"'), "hover pop")
+        a.click("#connect-agent")
+        a.find("#agent-dialog[open] .agent-confetti")
+        assert a.read('document.querySelector(".agent-confetti").textContent.includes("☢️")')
+        wait_for(lambda: not a.read('document.querySelector(".agent-confetti")'), "confetti cleanup")
+        preview = a.read('document.querySelector("#agent-dialog code").textContent')
+        assert preview.count("[TOKEN]") == 1 and owner.origin + "/mcp" in preview
+        assert not owner.call("list_tokens")["items"]
+        a.click("#agent-dialog button")
+        wait_for(lambda: a.read('document.activeElement.id === "connect-agent"'), "focus restored")
+        a.viewport(360)
+        a.fits()
+        a.command("/goog/cdp/execute", {"cmd":"Emulation.setEmulatedMedia", "params":{
+            "features":[{"name":"prefers-reduced-motion","value":"reduce"}]}})
+        a.click("#connect-agent")
+        a.find("#agent-dialog[open]")
+        assert not a.read('document.querySelector(".agent-confetti")')
+        assert a.read('document.querySelector("#agent-dialog").scrollWidth <= window.innerWidth')
+        a.form("#agent-form", password="incorrect")
+        a.find("#agent-form [role=alert]:not(:empty)")
+        assert not owner.call("list_tokens")["items"]
+        a.command(a.find("#agent-form [name=password]") + "/clear")
+        a.form("#agent-form", label=" test", password=PASSWORD)
+        a.contains("Token created.")
+        assert not a.read('document.querySelector("#connect-agent")')
+        a.find('#agent-form button[aria-disabled="false"]')
+        assert not a.read('document.querySelector("#agent-form [name=password]")')
+        a.read("window.allowCopy = true")
+        a.click("#agent-form button[type=submit]")
+        a.contains("Prompt copied.")
+        copied = a.read("window.copied")
+        secret = re.search(r"tt_[0-9a-f]{64}", copied).group()
+        assert copied == preview.replace("[TOKEN]", secret)
+        assert not a.read("""document.body.innerHTML.includes(arguments[0])
+            || JSON.stringify(localStorage).includes(arguments[0])
+            || JSON.stringify(sessionStorage).includes(arguments[0])""", secret)
+        a.click("#agent-form button[type=submit]")
+        assert a.read("window.copied") == copied
+        a.click("#agent-dialog button")
+        a.viewport(1366)
+        wait_for(lambda: a.read('document.activeElement.id === "search"'), "focus after creation")
+        a.contains("Agent test")
+        a.command("/refresh")
+        a.find("#create-token")
+        assert not a.read('document.querySelector("#connect-agent")')
+        token, = owner.call("list_tokens")["items"]
+        assert token["label"] == "Agent test" and token["mode"] == "write"
+        client = Client(port, token=secret)
+        client.initialize()
+        assert client.tool("list_projects")["items"][0]["id"] == pid
+        ticket = client.tool("create_ticket", project_id=pid, title="Agent test")
+        assert ticket["title"] == "Agent test"
+        a.contains("Agent test")
+        a.click("#main section:has(#create-token) details summary")
+        a.form("#main section:has(#create-token) details form", password=PASSWORD)
+        wait_for(lambda: not owner.call("list_tokens")["items"], "token revoked")
+        try:
+            client.initialize()
+        except ApiError as exc:
+            assert exc.status == 401
+        else:
+            raise AssertionError("Revoked token still accepted")
+        a.find("#connect-agent")
+        # A read-only token from Settings also counts. Revoking just one of
+        # several active tokens must not bring back the onboarding button.
+        a.form("#create-token", password=PASSWORD)
+        a.click("#copy-secret-dismiss")
+        assert not a.read('document.querySelector("#connect-agent")')
+        a.form("#create-token", password=PASSWORD)
+        a.click("#copy-secret-dismiss")
+        a.find("#main section:has(#create-token) details + details")
+        a.click("#main section:has(#create-token) details summary")
+        a.form("#main section:has(#create-token) details form", password=PASSWORD)
+        wait_for(lambda: len(owner.call("list_tokens")["items"]) == 1, "one token left")
+        assert not a.read('document.querySelector("#connect-agent")')
+        print("Connect Agent effects, visibility, confirmation, clipboard retry, MCP write and revocation passed")
 
 
 def check_project(a, base, root, owner):
@@ -724,6 +824,8 @@ def check_recovery_and_members(root, port):
 if __name__ == "__main__":
     with scratch("ui") as tmp:
         folder = Path(tmp)
+        with server(folder / "agent") as (port, _):
+            check_agent(folder, port)
         with server(folder / "recovery") as (port, _):
             check_recovery_and_members(folder,port)
         with server(folder / "workspace") as (port, _):

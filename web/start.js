@@ -284,3 +284,48 @@ window.tenRememberBackground = () => requestAnimationFrame(() => {
   document.body.style.backgroundColor = color;
   try { sessionStorage.setItem("10tickets.background", color); } catch {}
 });
+
+// Both bursts live inside the modal's top layer, above its backdrop. Sample
+// short ballistic paths once and let the browser play them without a frame loop.
+window.tenAgentBurst = dialog => {
+  const button = document.getElementById("connect-agent");
+  if (!button || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  const trigger = button.getBoundingClientRect();
+  const panel = dialog.getBoundingClientRect();
+  const layer = document.createElement("div");
+  layer.className = "agent-confetti";
+  layer.setAttribute("aria-hidden", "true");
+  dialog.append(layer);
+  const colors = ["#71ecff", "#f6b8ff", "#ffcd59", "#a99bff"];
+  const flights = [];
+  function spray(x, y, direction, delay) {
+    for (let i = 0; i < 12; i++) {
+      const piece = document.createElement("span");
+      if (i % 3 === 0) piece.textContent = "☢️";
+      else Object.assign(piece.style, {
+        width: "6px", height: "11px", borderRadius: "2px", background: colors[i % colors.length]
+      });
+      layer.append(piece);
+      const sign = direction || (i % 2 ? 1 : -1);
+      const dx = sign * (50 + i * 20 + Math.random() * 22);
+      const lift = Math.min(y * 3, 520) * (.35 + Math.random() * .65);
+      const spin = sign * (180 + Math.random() * 360);
+      const frames = Array.from({ length: 11 }, (_, step) => {
+        const t = step / 10;
+        const px = x + dx * t;
+        const py = y - lift * t + (lift + 180 + i * 14) * t * t;
+        return {
+          transform: `translate(${px}px,${py}px) translate(-50%,-50%) rotate(${spin*t}deg) scale(${Math.min(1, .3 + t*6)})`,
+          opacity: Math.min(1, t * 10, (1 - t) * 3)
+        };
+      });
+      flights.push(piece.animate(frames, {
+        duration: 820 + Math.random() * 360, delay: delay + i * 7, fill: "both"
+      }).finished);
+    }
+  }
+  spray(trigger.left + trigger.width / 2, trigger.top + trigger.height / 2, 0, 0);
+  spray(panel.left + panel.width * .2, panel.top + 32, -1, 80);
+  spray(panel.right - panel.width * .2, panel.top + 32, 1, 80);
+  Promise.allSettled(flights).then(() => layer.remove());
+};

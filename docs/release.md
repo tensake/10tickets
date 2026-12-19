@@ -11,7 +11,7 @@ empty directory. Replace the example tag with the version you selected:
 
 ```sh
 set -eu
-tag=v0.1.1
+tag=v0.1.2
 bundle="10tickets-$tag-linux-$(uname -m)"
 awk -v f="$bundle.tar.gz" '$2==f' SHA256SUMS | sha256sum --check --strict -
 tar -xzf "$bundle.tar.gz"

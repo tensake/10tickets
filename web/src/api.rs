@@ -95,6 +95,13 @@ impl Ctx {
         let v: V = res.json().await.map_err(net)?;
         if res.ok() {
             claims::observe(self, op, &v);
+            // Settings and Connect Agent both issue normal personal tokens.
+            if matches!(op, "create_token" | "revoke_token")
+                && self.me.with_untracked(|m| m["csrf"] == csrf)
+            {
+                let active = op == "create_token" || yes(&v, "has_tokens");
+                self.me.update(|m| m["user"]["has_tokens"] = active.into());
+            }
             // Cursor-only changes happen on every project event. Neither
             // these nor unused previews should remount a page or its forms.
             let mut v = v;

@@ -356,10 +356,7 @@ fn viewers(c: Ctx) -> AnyView {
                 let result = c
                     .call("presence", json!({"project_id":pid,"ticket_id":ticket}))
                     .await;
-                if people.is_disposed()
-                    || seq.get_untracked() != generation
-                    || c.pid() != pid
-                {
+                if people.is_disposed() || seq.get_untracked() != generation || c.pid() != pid {
                     return;
                 }
                 if let Ok(v) = result {

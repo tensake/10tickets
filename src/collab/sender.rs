@@ -193,11 +193,7 @@ pub(super) async fn post(job: &Job, allowed: &[String]) -> Result<u16, &'static 
     if !job.discord {
         request = request.header("X-10Tickets-Signature", signature(&job.secret, &body)?);
     }
-    let response = request
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "network")?;
+    let response = request.body(body).send().await.map_err(|_| "network")?;
     // Do not buffer, interpret or persist arbitrary response bodies or headers.
     Ok(response.status().as_u16())
 }

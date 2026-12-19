@@ -169,7 +169,10 @@ pub(crate) fn manage_hook(
     if op == "update_webhook" {
         if args.get("events").is_some() {
             let events = parse_events(args)?;
-            tx.execute("UPDATE webhooks SET events=? WHERE id=?", params![events, hook])?;
+            tx.execute(
+                "UPDATE webhooks SET events=? WHERE id=?",
+                params![events, hook],
+            )?;
         }
         if args.get("bot_name").is_some() {
             let bot_name = parse_bot_name(args)?;
@@ -369,7 +372,9 @@ fn build_discord_payload(
     let (title, description, link_url) = if action == "test_webhook" {
         (
             format!("Test notification · {project_name}"),
-            format!("Discord webhook integration is active for **{project_name}** (`{project_key}`), triggered by **{actor_label}**."),
+            format!(
+                "Discord webhook integration is active for **{project_name}** (`{project_key}`), triggered by **{actor_label}**."
+            ),
             (!origin.is_empty()).then(|| format!("{origin}/#/{project_id}/home")),
         )
     } else if let Some((tkey, ttitle, tstatus, ttype, tprio)) = ticket_info {
@@ -852,10 +857,22 @@ mod tests {
 
         // Unsubscribed event (ticket_updated) is NOT enqueued.
         emit(&tx, &actor(1), 1, "ticket", 42, "update_ticket", &json!({})).unwrap();
-        assert!(matches!(claim(&tx, "https://tickets.example.org"), Ok(Queue::Wait(_))));
+        assert!(matches!(
+            claim(&tx, "https://tickets.example.org"),
+            Ok(Queue::Wait(_))
+        ));
 
         // Subscribed event (ticket_completed) IS enqueued with rich Discord embed + avatar.
-        emit(&tx, &actor(1), 1, "ticket", 42, "complete_ticket", &json!({})).unwrap();
+        emit(
+            &tx,
+            &actor(1),
+            1,
+            "ticket",
+            42,
+            "complete_ticket",
+            &json!({}),
+        )
+        .unwrap();
         let Queue::Send(job) = claim(&tx, "https://tickets.example.org").unwrap() else {
             panic!("discord job not queued")
         };

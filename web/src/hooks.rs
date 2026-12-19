@@ -7,7 +7,10 @@ fn event_choices(c: Ctx) -> Vec<(&'static str, &'static str)> {
         ("ticket_created", c.t("Ticket created", "Создание задачи")),
         (
             "ticket_updated",
-            c.t("Ticket updated & status changed", "Обновление задачи и статуса"),
+            c.t(
+                "Ticket updated & status changed",
+                "Обновление задачи и статуса",
+            ),
         ),
         (
             "ticket_completed",
@@ -20,7 +23,10 @@ fn event_choices(c: Ctx) -> Vec<(&'static str, &'static str)> {
         ("ticket_commented", c.t("Comments", "Комментарии")),
         (
             "ticket_reported",
-            c.t("Progress, blockers & handoffs", "Отчёты, препятствия и передача"),
+            c.t(
+                "Progress, blockers & handoffs",
+                "Отчёты, препятствия и передача",
+            ),
         ),
         (
             "project_updated",

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 90" fill="none">
+  <title>10Tickets</title>
+  <defs>
+    <path id="pass" d="M8 0h88q8 0 8 8v17a7 7 0 0 0 0 14v17q0 8-8 8H8q-8 0-8-8V39a7 7 0 0 0 0-14V8q0-8 8-8Z"/>
+  </defs>
+  <g stroke="#1e1e2e" stroke-width="3">
+    <use href="#pass" fill="#89b4fa" transform="translate(11 14) rotate(-11 52 32)"/>
+    <g transform="translate(14 12) rotate(6 52 32)">
+      <use href="#pass" fill="#cba6f7"/>
+      <path d="M69 1v62" stroke-dasharray="4 4" stroke-width="2"/>
+      <g stroke-width="7" stroke-linejoin="round">
+        <path d="m16 24 10-7v33"/>
+        <rect x="39" y="16" width="17" height="32" rx="8.5"/>
+      </g>
+      <path d="M78 15h16m-16 9h16m-16 4h16m-16 11h16m-16 9h16" stroke-width="2"/>
+      <path d="M78 19h16m-16 15h16m-16 10h16" stroke-width="4"/>
+    </g>
+  </g>
+</svg>

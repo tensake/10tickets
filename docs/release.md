@@ -19,7 +19,7 @@ cd "$bundle"
 ./tentickets
 ```
 
-Use the first-owner instructions in [README](../README.md). For upgrades,
+Follow the [first sign-in steps](getting-started.md#first-sign-in). For upgrades,
 retain the old version and use a separate data directory and a tested
 [snapshot](operations.md). Checksums protect against transfer errors, not
 a compromised release source.
@@ -29,7 +29,7 @@ a compromised release source.
 The release workflow also publishes
 `ghcr.io/tensake/10tickets:<release-tag>` for Linux AMD64 and ARM64.
 The GitHub release notes list the tag and the manifest digest you can pin.
-See [Docker Compose](../README.md#or-use-docker-compose) for setup.
+See [Docker Compose](getting-started.md#docker-compose) for setup.
 
 ## Maintainers
 

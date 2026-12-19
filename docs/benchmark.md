@@ -8,7 +8,7 @@ counted; Docker stats and process RSS are different metrics.
 
 ## Reproduce on the target Linux host
 
-Use the [native build](../README.md) on the actual host, not under emulation.
+Use the [native build](getting-started.md#build-from-source) on the actual host, not under emulation.
 Python 3.11+ with SQLite FTS5, access to the process's own /proc files and
 free space for an isolated fixture under target/ are required. No npm or
 Python package installation. From the checkout:
@@ -70,6 +70,35 @@ cooling and storage alongside target/bench.json. Do not project x86 numbers
 onto ARM.
 
 ## Runs
+
+### v0.1.1 Linux release
+
+The [published x86-64 archive](https://github.com/tensake/10tickets/releases/tag/v0.1.1)
+was checked against `SHA256SUMS` and tested on a Core Ultra 5 225H running
+CachyOS, Linux 7.3.6, glibc 2.44, with 4 KiB pages. To repeat this run from
+the matching source checkout, point `bundle` at the extracted directory:
+
+```sh
+bundle=/absolute/path/to/10tickets-v0.1.1-linux-x86_64
+TEN_TEST_BINARY="$bundle/tentickets" TEN_TEST_ASSETS="$bundle/web/dist" \
+  python3 scripts/bench.py --seconds 120 --idle 10 --runs 1 --output target/bench.json
+```
+
+| Phase | Max sampled RSS (bytes) | Process high-water mark (bytes) |
+| --- | ---: | ---: |
+| Warm idle | 10,383,360 | 28,569,600 |
+| Two-minute workload | 32,657,408 | 32,538,624 |
+| Idle after workload | 12,275,712 | 32,538,624 |
+| Login burst | 29,024,256 | 28,356,608 |
+| Upload and download burst | 10,670,080 | 28,385,280 |
+
+The run recorded no errors. Five MCP clients connected, the live event
+streams received 2,925 events and both signed test deliveries succeeded.
+The [raw run data](benchmark-v0.1.1-linux-x86_64.json) includes the binary
+hash, timings, CPU use and per-operation counts. The older runs below use
+a different machine and build.
+
+### Development host
 
 Desktop control during development, Linux x86_64, CachyOS 7.3.8-1-cachyos,
 4,096 B pages, i5-13400F (16 logical CPUs), glibc 2.44, rustc 1.99.0.

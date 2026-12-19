@@ -7,7 +7,8 @@ labelled Codex, not a separate account or proof of a running process.
 
 ## Connection
 
-1. Sign in interactively and open **Personal tokens**. Create a token named
+1. Sign in, select your name in the sidebar and open
+   **Authentication → Personal tokens**. Create a token named
    `Codex`. Start with **Read only** for discovery, or choose **Read/write** for
    triage and claims. Confirm your password and second factor if enabled.
 2. Save the one-time secret in your harness's secret store. Use a separate

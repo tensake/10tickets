@@ -172,8 +172,11 @@ fn member(c: Ctx, u: &V, project: &V, admin: bool, owner: bool) -> AnyView {
     let granted = yes(u, "project_access");
     let name = txt(u, "username");
     let role_name = label(c, &role);
+    let member_color = txt(u, "profile_color");
+    let member_style = color_style(&member_color);
+    let has_member_color = !member_style.is_empty();
     let heading = view! {
-        <span class="member-info">
+        <span class="member-info" class:has-profile-color=has_member_color style=member_style>
             {profile_avatar(u)}<b>{name.clone()}</b><Badge>{role_name}</Badge>
             {(project_owner==id).then(||view!{<small>{c.t("Project owner","Владелец проекта")}</small>})}
         </span>

@@ -97,7 +97,7 @@ async fn heartbeat(
             // Recheck both session and project visibility, even inside the TTL.
             // Only reveal whether the ticket matches, not other ticket IDs.
             let mut stmt = tx.prepare_cached(
-                "SELECT u.id,u.username,u.display_name,
+                "SELECT u.id,u.username,u.display_name,u.profile_color,
                     max(CASE WHEN json_extract(j.value,'$[1]')=?3 THEN 1 ELSE 0 END)
              FROM json_each(?1) j JOIN sessions s ON s.id=json_extract(j.value,'$[0]')
              JOIN project_visibility v ON v.user_id=s.user_id AND v.project_id=?2
@@ -110,7 +110,7 @@ async fn heartbeat(
                     |r| {
                         Ok(
                             json!({"user_id":r.get::<_,i64>(0)?, "username":r.get::<_,String>(1)?,
-                "display_name":r.get::<_,String>(2)?, "viewing_ticket":r.get::<_,bool>(3)?}),
+                "display_name":r.get::<_,String>(2)?, "profile_color":r.get::<_,String>(3)?, "viewing_ticket":r.get::<_,bool>(4)?}),
                         )
                     },
                 )?

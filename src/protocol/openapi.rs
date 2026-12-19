@@ -108,11 +108,17 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
         "update_profile",
         "Edit personal preferences.",
         SessionWrite,
-        "display_name? theme? locale? density? snow? avatar? photo? navigation?",
+        "display_name? theme? locale? density? snow? avatar? profile_color? photo? navigation?",
     ),
     (
         "list_avatars",
         "Visible profile image versions.",
+        Session,
+        "",
+    ),
+    (
+        "list_profile_colors",
+        "Visible workspace member profile colors.",
         Session,
         "",
     ),
@@ -430,6 +436,7 @@ fn render() -> Value {
             fields["locale"]["enum"] = json!(["en", "ru", "ja"]);
             fields["density"]["enum"] = json!(["compact", "comfortable"]);
             fields["snow"]["enum"] = json!(["auto", "on", "off"]);
+            fields["profile_color"] = json!({"type":"string","maxLength":7});
         }
         paths[format!("/api/v1/{name}")] = json!({"post":operation(name,summary,access,input)});
     }

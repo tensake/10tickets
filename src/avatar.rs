@@ -63,6 +63,18 @@ pub fn directory(tx: &Transaction, uid: i64) -> Result<Value> {
     Ok(versions)
 }
 
+pub fn colors(tx: &Transaction, uid: i64) -> Result<Value> {
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT id,profile_color FROM users WHERE profile_color!='' AND id IN ({SHARED})"
+    ))?;
+    let mut map = json!({});
+    for row in stmt.query_map([uid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (user, color) = row?;
+        map[user.to_string()] = color.into();
+    }
+    Ok(map)
+}
+
 pub async fn show(
     State(app): State<App>,
     Path(uid): Path<i64>,

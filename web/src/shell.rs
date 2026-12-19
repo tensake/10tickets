@@ -245,7 +245,10 @@ pub fn layout(c: Ctx) -> AnyView {
                     {move ||c.me.with(|m|{
                         let user=&m["user"];
                         let name=txt(user,"display_name");
-                        view!{{profile_avatar(user)}<b class="rail-text">{name}</b>}
+                        let color=txt(user,"profile_color");
+                        let style=color_style(&color);
+                        let has_color=!style.is_empty();
+                        view!{{profile_avatar(user)}<b class="rail-text" class:has-profile-color=has_color style=style>{name}</b>}
                     })}
                     {icon("settings")}<span class="ak-visually-hidden">{label(c,"settings")}</span>
                 </a>
@@ -383,7 +386,12 @@ fn viewers(c: Ctx) -> AnyView {
                     {viewers.iter().take(8).map(|person|{
                         let status=if yes(person,"viewing_ticket"){c.t("viewing this ticket","смотрит эту задачу")}else{c.t("online in project","в проекте")};
                         let name=txt(person,"username");
-                        view!{<span class="presence-chip">{photo(c,num(person,"user_id"),String::new())}<b>{name}</b>" · "{status}</span>}
+                        let uid=num(person,"user_id");
+                        let raw_color=txt(person,"profile_color");
+                        let resolved=if raw_color.is_empty(){user_color(c,uid)}else{raw_color};
+                        let style=color_style(&resolved);
+                        let has_color=!style.is_empty();
+                        view!{<span class="presence-chip" class:has-profile-color=has_color style=style>{photo(c,uid,String::new())}<b>{name}</b>" · "{status}</span>}
                     }).collect_view()}
                 </div>})
             }}

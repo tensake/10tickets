@@ -960,6 +960,17 @@ async fn avatar_and_navigation_are_scoped_to_their_owner() {
     owner
         .call(&app, "update_profile", json!({"snow":"yes"}), 400)
         .await;
+    owner
+        .call(&app, "update_profile", json!({"profile_color":"red"}), 400)
+        .await;
+    let colored = owner
+        .call(&app, "update_profile", json!({"profile_color":"#3584E4"}), 200)
+        .await;
+    assert_eq!(colored["user"]["profile_color"], "#3584e4");
+    assert_eq!(
+        member.call(&app, "list_profile_colors", json!({}), 200).await["1"],
+        "#3584e4"
+    );
     assert_eq!(profile["user"]["has_photo"], true);
     assert_eq!(
         member.call(&app, "me", json!({}), 200).await["user"]["navigation"],

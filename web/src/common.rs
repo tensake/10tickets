@@ -73,17 +73,60 @@ impl Ctx {
             {
                 self.avatars.set(versions);
             }
+            if let Ok(colors) = self.call("list_profile_colors", json!({})).await
+                && self.profile_colors.with_untracked(|old| *old != colors)
+            {
+                self.profile_colors.set(colors);
+            }
         });
     }
 }
+pub fn contrast_ink(hex: &str) -> &'static str {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return "#ffffff";
+    }
+    let ch = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
+    let lin = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum = 0.2126 * lin(ch(1)) + 0.7152 * lin(ch(3)) + 0.0722 * lin(ch(5));
+    if lum > 0.36 { "#11111b" } else { "#ffffff" }
+}
+pub fn color_style(hex: &str) -> String {
+    if hex.len() == 7 && hex.starts_with('#') {
+        format!("--profile-color:{hex};--profile-ink:{};", contrast_ink(hex))
+    } else {
+        String::new()
+    }
+}
+pub fn user_color(c: Ctx, uid: i64) -> String {
+    if uid <= 0 {
+        return String::new();
+    }
+    if uid == c.uid() {
+        let own = c.me.with(|m| txt(&m["user"], "profile_color"));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    c.profile_colors.with(|v| txt(v, &uid.to_string()))
+}
 pub fn photo(c: Ctx, uid: i64, fallback: String) -> AnyView {
     let version = Memo::new(move |_| c.avatars.with(|v| num(v, &uid.to_string())));
+    let color = Memo::new(move |_| user_color(c, uid));
     (move ||{
         let rev=version.get();
+        let style=color_style(&color.get());
+        let has_color=!style.is_empty();
         if rev>0{
-            view!{<img class="user-photo" width="22" height="22" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
+            view!{<img class="user-photo" class:has-profile-color=has_color style=style width="22" height="22" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
         }else if fallback.is_empty(){().into_any()}
-        else{view!{<i class="monogram">{fallback.clone()}</i>}.into_any()}
+        else{view!{<i class="monogram" class:has-profile-color=has_color style=style>{fallback.clone()}</i>}.into_any()}
     }).into_any()
 }
 pub fn initials(display: &str, username: &str) -> String {
@@ -111,14 +154,13 @@ pub fn actor(v: &V) -> AnyView {
     } else {
         v
     };
+    let c = expect_context::<Ctx>();
+    let uid = a["user_id"].as_i64().unwrap_or_else(|| num(a, "author_id"));
     let name = txt(a, "username");
     let badge = txt(a, "badge");
-    let avatar = photo(
-        expect_context::<Ctx>(),
-        a["user_id"].as_i64().unwrap_or_else(|| num(a, "author_id")),
-        String::new(),
-    );
-    view!{<span class="actor">{avatar}{name}{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
+    let avatar = photo(c, uid, String::new());
+    let color = Memo::new(move |_| user_color(c, uid));
+    view!{<span class="actor" class:has-profile-color=move || !color.get().is_empty() style=move || color_style(&color.get())>{avatar}<span class="actor-name">{name}</span>{(!badge.is_empty()).then(||view!{<Badge tone=Tone::Info>{badge}</Badge>})}</span>}.into_any()
 }
 pub fn md(c: Ctx, source: String) -> AnyView {
     let options = MarkdownOptions {

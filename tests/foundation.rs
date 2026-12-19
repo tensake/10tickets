@@ -1024,6 +1024,58 @@ async fn avatar_and_navigation_are_scoped_to_their_owner() {
         photo(&owner.cookie).await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
+    // Signed public avatar endpoint for Discord embeds: requires valid webhook HMAC,
+    // serves fallback JPEG when no photo is uploaded, and stops working once disabled.
+    let hook = owner
+        .call(
+            &app,
+            "create_webhook",
+            json!({
+                "project_id": 1,
+                "url": "https://hooks.example.org/discord-avatar",
+                "password": PASSWORD
+            }),
+            200,
+        )
+        .await;
+    let wid = hook["id"].as_i64().unwrap();
+    let secret = hook["secret"].as_str().unwrap();
+    let signed_url =
+        tentickets::avatar::signed_public_url("http://127.0.0.1:7310", secret, wid, 1, 0).unwrap();
+    let path = signed_url.strip_prefix("http://127.0.0.1:7310").unwrap();
+    let ok_resp = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    assert_eq!(ok_resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let jpeg = to_bytes(ok_resp.into_body(), 64 * 1024).await.unwrap();
+    assert!(jpeg.starts_with(b"\xff\xd8"));
+    let bad_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/v1/avatar/1/public?v=0&w={wid}&sig=00"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::UNAUTHORIZED);
+    owner
+        .call(
+            &app,
+            "disable_webhook",
+            json!({"project_id": 1, "webhook_id": wid, "password": PASSWORD}),
+            200,
+        )
+        .await;
+    let disabled_resp = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(disabled_resp.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

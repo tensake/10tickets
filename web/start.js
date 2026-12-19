@@ -351,7 +351,7 @@ window.tenAgentBurst = dialog => {
   layer.className = "agent-confetti";
   layer.setAttribute("aria-hidden", "true");
   dialog.append(layer);
-  const colors = ["#71ecff", "#f6b8ff", "#ffcd59", "#a99bff"];
+  const colors = ["#7dff2a", "#ffd000", "#ff1e42", "#39ff14"];
   const flights = [];
   function spray(x, y, direction, delay) {
     for (let i = 0; i < 12; i++) {

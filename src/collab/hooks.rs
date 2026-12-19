@@ -317,16 +317,57 @@ fn action_summary(entity: &str, action: &str) -> (&'static str, u32) {
     }
 }
 
+fn truncate_chars(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max {
+        return trimmed.to_owned();
+    }
+    let mut out: String = trimmed.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn format_date_utc(secs: i64) -> String {
+    iso_utc(secs).split('T').next().unwrap_or("").to_owned()
+}
+
+fn user_display(tx: &Transaction<'_>, uid: i64) -> Option<(String, String, i64)> {
+    let (username, display_name): (String, String) = tx
+        .query_row(
+            "SELECT username,display_name FROM users WHERE id=?",
+            [uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok()?;
+    let avatar_ver: i64 = tx
+        .query_row("SELECT version FROM avatars WHERE user_id=?", [uid], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    let label = if !display_name.trim().is_empty() && display_name != username {
+        format!("{display_name} (@{username})")
+    } else {
+        username.clone()
+    };
+    Some((username, label, avatar_ver))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_discord_payload(
     tx: &Transaction<'_>,
     origin: &str,
+    webhook_id: i64,
+    webhook_secret: &str,
     event_id: i64,
     project_id: i64,
     entity: &str,
     entity_id: i64,
     action: &str,
     created_at: i64,
+    actor_user_id: i64,
     username: &str,
     badge: Option<&str>,
     bot_name: &str,
@@ -344,26 +385,81 @@ fn build_discord_payload(
         Some(b) if !b.is_empty() => format!("{username} ({b})"),
         _ => username.to_owned(),
     };
-    let ticket_id = match entity {
-        "ticket" | "claim" | "progress" | "handoff" => Some(entity_id),
+    let (ticket_id, comment_body) = match entity {
+        "ticket" | "claim" | "progress" | "handoff" => (Some(entity_id), None),
         "comment" => tx
             .query_row(
-                "SELECT ticket_id FROM comments WHERE id=?",
+                "SELECT ticket_id,body FROM comments WHERE id=?",
                 [entity_id],
-                |r| r.get::<_, Option<i64>>(0),
+                |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?)),
             )
             .ok()
-            .flatten(),
-        _ => None,
+            .map(|(tid, body)| (tid, Some(body)))
+            .unwrap_or((None, None)),
+        _ => (None, None),
     };
-    let ticket_info: Option<(String, String, String, String, i64)> = ticket_id.and_then(|tid| {
+    #[allow(clippy::type_complexity)]
+    let ticket_info: Option<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+        String,
+    )> = ticket_id.and_then(|tid| {
         tx.query_row(
-            "SELECT key,title,status,type,priority FROM tickets WHERE id=? AND project_id=?",
+            "SELECT key,title,description,status,type,priority,assignee_id,milestone_id,due_at,estimate,labels,criteria,links
+             FROM tickets WHERE id=? AND project_id=?",
             [tid, project_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                ))
+            },
         )
         .ok()
     });
+    // Resolve original ticket author (revision 1), falling back to the event actor.
+    let author_uid = ticket_id
+        .and_then(|tid| {
+            tx.query_row(
+                "SELECT json_extract(actor,'$.user_id') FROM ticket_revisions WHERE ticket_id=? AND revision=1",
+                [tid],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .ok()
+            .flatten()
+        })
+        .unwrap_or(actor_user_id);
+    let (_, author_display, author_avatar_ver) = user_display(tx, author_uid)
+        .unwrap_or_else(|| (username.to_owned(), actor_label.clone(), 0));
+    let author_avatar_url = crate::avatar::signed_public_url(
+        origin,
+        webhook_secret,
+        webhook_id,
+        author_uid,
+        author_avatar_ver,
+    );
+
     let mut fields = vec![json!({
         "name": "Project",
         "value": format!("{project_name} (`{project_key}`)"),
@@ -377,31 +473,112 @@ fn build_discord_payload(
             ),
             (!origin.is_empty()).then(|| format!("{origin}/#/{project_id}/home")),
         )
-    } else if let Some((tkey, ttitle, tstatus, ttype, tprio)) = ticket_info {
-        let short_title: String = ttitle.chars().take(200).collect();
+    } else if let Some((
+        tkey,
+        ttitle,
+        tdesc,
+        tstatus,
+        ttype,
+        tprio,
+        assignee_id,
+        milestone_id,
+        due_at,
+        estimate,
+        labels_raw,
+        criteria_raw,
+        links_raw,
+    )) = ticket_info
+    {
+        let short_title = truncate_chars(&ttitle, 200);
         fields.push(json!({"name": "Status", "value": tstatus, "inline": true}));
         fields.push(json!({"name": "Priority", "value": priority_label(tprio), "inline": true}));
         fields.push(json!({"name": "Type", "value": ttype, "inline": true}));
+        fields.push(json!({"name": "Author", "value": author_display.clone(), "inline": true}));
+        let assignee_text = assignee_id
+            .and_then(|uid| user_display(tx, uid).map(|(_, d, _)| d))
+            .unwrap_or_else(|| "Unassigned".into());
+        fields.push(json!({"name": "Assignee", "value": assignee_text, "inline": true}));
+        if let Some(mid) = milestone_id
+            && let Ok(mname) = tx.query_row(
+                "SELECT name FROM milestones WHERE id=? AND project_id=?",
+                [mid, project_id],
+                |r| r.get::<_, String>(0),
+            )
+            && !mname.trim().is_empty()
+        {
+            fields.push(
+                json!({"name": "Milestone", "value": truncate_chars(&mname, 100), "inline": true}),
+            );
+        }
+        if let Some(due) = due_at {
+            fields.push(json!({"name": "Due date", "value": format_date_utc(due), "inline": true}));
+        }
+        if let Some(est) = estimate {
+            fields.push(json!({"name": "Estimate", "value": format!("{est} min"), "inline": true}));
+        }
+        if let Ok(labels) = serde_json::from_str::<Vec<String>>(&labels_raw)
+            && !labels.is_empty()
+        {
+            let formatted = labels
+                .iter()
+                .take(10)
+                .map(|l| format!("`{l}`"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            fields.push(json!({"name": "Labels", "value": formatted, "inline": false}));
+        }
+        if let Ok(criteria) = serde_json::from_str::<Vec<Value>>(&criteria_raw)
+            && !criteria.is_empty()
+        {
+            let met = criteria
+                .iter()
+                .filter(|c| c["met"].as_bool().unwrap_or(false))
+                .count();
+            fields.push(json!({
+                "name": "Criteria",
+                "value": format!("{met} / {} met", criteria.len()),
+                "inline": true
+            }));
+        }
+        if let Ok(links) = serde_json::from_str::<Vec<String>>(&links_raw)
+            && !links.is_empty()
+        {
+            let joined = links.iter().take(5).cloned().collect::<Vec<_>>().join("\n");
+            fields.push(
+                json!({"name": "Links", "value": truncate_chars(&joined, 500), "inline": false}),
+            );
+        }
+        let mut desc = format!("**{verb}** by **{actor_label}**");
+        if let Some(body) = comment_body.as_deref().filter(|s| !s.trim().is_empty()) {
+            desc.push_str("\n\n**Comment:**\n");
+            desc.push_str(&truncate_chars(body, 900));
+        }
+        if !tdesc.trim().is_empty() {
+            let max_desc = if comment_body.is_some() { 500 } else { 1400 };
+            desc.push_str("\n\n");
+            desc.push_str(&truncate_chars(&tdesc, max_desc));
+        }
         let url = ticket_id
             .filter(|_| !origin.is_empty())
             .map(|tid| format!("{origin}/#/{project_id}/ticket/{tid}"));
-        (
-            format!("[{tkey}] {short_title}"),
-            format!("{verb} by **{actor_label}**"),
-            url,
-        )
+        (format!("[{tkey}] {short_title}"), desc, url)
     } else {
         (
             format!("{verb} · {project_name}"),
-            format!("{verb} by **{actor_label}**"),
+            format!("**{verb}** by **{actor_label}**"),
             (!origin.is_empty()).then(|| format!("{origin}/#/{project_id}/home")),
         )
+    };
+    let embed_author_name = if ticket_id.is_some() {
+        author_display
+    } else {
+        actor_label
     };
     let mut embed = json!({
         "title": title,
         "description": description,
         "color": color,
-        "author": {"name": actor_label},
+        "author": {"name": embed_author_name},
         "fields": fields,
         "footer": {"text": format!("10Tickets · {project_key} · Event #{event_id}")},
         "timestamp": iso_utc(created_at),
@@ -411,9 +588,16 @@ fn build_discord_payload(
     {
         embed["url"] = json!(url);
     }
+    // Automatically show the ticket author's avatar in the embed; fall back to configured webhook avatar URL.
+    let embed_icon = author_avatar_url
+        .as_deref()
+        .or((!avatar_url.is_empty()).then_some(avatar_url));
+    if let Some(icon_url) = embed_icon {
+        embed["author"]["icon_url"] = json!(icon_url);
+        embed["thumbnail"] = json!({"url": icon_url});
+    }
     if !avatar_url.is_empty() {
-        embed["thumbnail"] = json!({"url": avatar_url});
-        embed["author"]["icon_url"] = json!(avatar_url);
+        embed["footer"]["icon_url"] = json!(avatar_url);
     }
     let display_bot = if bot_name.is_empty() {
         "10Tickets"
@@ -426,6 +610,8 @@ fn build_discord_payload(
     });
     if !avatar_url.is_empty() {
         body["avatar_url"] = json!(avatar_url);
+    } else if let Some(icon_url) = author_avatar_url {
+        body["avatar_url"] = json!(icon_url);
     }
     body
 }
@@ -465,7 +651,7 @@ fn claim(tx: &Transaction<'_>, origin: &str) -> Result<Queue> {
     let attempt = attempts + 1;
     let raw = tx
         .query_row(
-            "SELECT h.url,h.secret,h.format,h.bot_name,h.avatar_url,
+            "SELECT h.id,h.url,h.secret,h.format,h.bot_name,h.avatar_url,
                     e.id,e.project_id,e.entity,e.entity_id,e.action,e.created_at,e.user_id,e.username,e.badge
              FROM webhook_deliveries d JOIN webhooks h ON h.id=d.webhook_id
              JOIN events e ON e.id=d.event_id AND e.project_id=h.project_id
@@ -474,25 +660,27 @@ fn claim(tx: &Transaction<'_>, origin: &str) -> Result<Queue> {
             [id],
             |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
-                    r.get::<_, i64>(5)?,
+                    r.get::<_, String>(5)?,
                     r.get::<_, i64>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, i64>(8)?,
-                    r.get::<_, String>(9)?,
-                    r.get::<_, i64>(10)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, String>(10)?,
                     r.get::<_, i64>(11)?,
-                    r.get::<_, String>(12)?,
-                    r.get::<_, Option<String>>(13)?,
+                    r.get::<_, i64>(12)?,
+                    r.get::<_, String>(13)?,
+                    r.get::<_, Option<String>>(14)?,
                 ))
             },
         )
         .optional()?;
     let Some((
+        webhook_id,
         url,
         secret,
         format,
@@ -517,12 +705,15 @@ fn claim(tx: &Transaction<'_>, origin: &str) -> Result<Queue> {
         build_discord_payload(
             tx,
             origin,
+            webhook_id,
+            &secret,
             event_id,
             project_id,
             &entity,
             entity_id,
             &action,
             created_at,
+            user_id,
             &username,
             badge.as_deref(),
             &bot_name,
@@ -882,7 +1073,19 @@ mod tests {
         let embed = &job.payload["embeds"][0];
         assert!(embed["title"].as_str().unwrap().contains("TEN-42"));
         assert_eq!(embed["url"], "https://tickets.example.org/#/1/ticket/42");
-        assert_eq!(embed["thumbnail"]["url"], "https://cdn.example.org/bot.png");
+        assert!(
+            embed["description"]
+                .as_str()
+                .unwrap()
+                .contains("Сессии уже делает Алекс.")
+        );
+        let author_icon = embed["author"]["icon_url"].as_str().unwrap();
+        assert!(author_icon.starts_with("https://tickets.example.org/api/v1/avatar/1/public?"));
+        assert_eq!(embed["thumbnail"]["url"], author_icon);
+        assert_eq!(
+            embed["footer"]["icon_url"],
+            "https://cdn.example.org/bot.png"
+        );
         assert_eq!(embed["color"], 0x2f9e66);
         finish(&tx, &job, Ok(204)).unwrap();
 

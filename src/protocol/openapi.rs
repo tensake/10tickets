@@ -468,6 +468,9 @@ fn render() -> Value {
     paths["/api/v1/avatar/{user}"] = json!({"get":{"operationId":"get_avatar","summary":"Workspace member thumbnail","security":Session.security(),
         "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
         "responses":{"200":{"description":"Profile photo","content":{"image/jpeg":{}}}}}});
+    paths["/api/v1/avatar/{user}/public"] = json!({"get":{"operationId":"get_public_avatar","summary":"Webhook-signed author avatar thumbnail for Discord embeds",
+        "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
+        "responses":{"200":{"description":"Signed author avatar JPEG","content":{"image/jpeg":{}}}}}});
     paths["/api/v1/github/webhook/{project}"] = json!({"post":{"operationId":"github_webhook","summary":"Signed GitHub webhook receiver (X-Hub-Signature-256)",
         "parameters":[{"name":"project","in":"path","required":true,"schema":{"type":"integer"}}],
         "responses":{"200":{"description":"Webhook processed"}}}});

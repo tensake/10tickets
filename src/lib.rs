@@ -1,6 +1,6 @@
 mod access;
 pub mod auth;
-mod avatar;
+pub mod avatar;
 pub mod base;
 pub mod collab;
 pub mod domain;
@@ -168,6 +168,7 @@ pub fn router(config: Config) -> Result<Router> {
     Ok(Router::new()
         .route("/health", get(health))
         .route("/api/v1/avatar/{user}", get(avatar::show))
+        .route("/api/v1/avatar/{user}/public", get(avatar::show_public))
         .route(
             "/api/v1/{op}",
             post(api).layer(DefaultBodyLimit::max(256 * 1024)),

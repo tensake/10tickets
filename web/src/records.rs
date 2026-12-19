@@ -420,6 +420,9 @@ pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
     let pid = c.pid();
     let archived = RwSignal::new(false);
     let drag_over = RwSignal::new(false);
+    let open = RwSignal::new(false);
+    let auto_opened = RwSignal::new(false);
+    let count = RwSignal::new(0usize);
     let do_upload = move |files: Vec<web_sys::File>| {
         if files.is_empty() || c.busy.get_untracked() {
             return;
@@ -442,11 +445,27 @@ pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
             }
         });
     };
-    view!{<details class="panel files"><summary>{icon("attachment")}{c.t("Attachments","Вложения")}</summary><div class="stack">
+    view!{<details class="panel files" open=move || open.get() on:toggle=move |e: web_sys::Event| {
+        if let Some(el) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+            open.set(el.has_attribute("open"));
+        }
+    }><summary>{icon("attachment")}{c.t("Attachments","Вложения")}{move || {
+        let n = count.get();
+        (n > 0).then(|| view!{<Badge>{n}</Badge>})
+    }}</summary><div class="stack">
         {icon_action("archive",c.t("Show/hide archived","Показать/скрыть архив"),move ||archived.update(|v|*v = !*v))}
         {move ||{
             let trash=archived.get();
-            paged(c,"list_attachments",json!({"project_id":pid,(key):id,"archived":trash}),move |v|items(v).iter().map(|a|{
+            paged(c,"list_attachments",json!({"project_id":pid,(key):id,"archived":trash}),move |v|{
+                let list = items(v);
+                if !trash {
+                    count.set(list.len());
+                    if !list.is_empty() && !auto_opened.get_untracked() {
+                        auto_opened.set(true);
+                        open.set(true);
+                    }
+                }
+                list.iter().map(|a|{
             let file=num(a,"id");let rev=num(a,"revision");
             let filename = txt(a, "filename");
             let size = format_size(num(a, "size").max(0) as u64);
@@ -458,7 +477,7 @@ pub fn attachments(c: Ctx, key: &'static str, id: i64) -> AnyView {
                     {icon_action(if trash{"history"}else{"archive"},if trash{c.t("Restore","Восстановить")}else{c.t("Archive","В архив")},move ||c.change(if trash{"restore_attachment"}else{"archive_attachment"},json!({"project_id":pid,"attachment_id":file,"expected_revision":rev})))}
                 </div>
             </div>}
-        }).collect_view().into_any())}}
+        }).collect_view().into_any()})}}
         <form class="stack dropzone" class:over=move || drag_over.get()
             on:dragover=move |e: web_sys::DragEvent| {
                 if e.data_transfer().is_some() {

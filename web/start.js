@@ -285,6 +285,30 @@ window.tenRememberBackground = () => requestAnimationFrame(() => {
   try { sessionStorage.setItem("10tickets.background", color); } catch {}
 });
 
+// Scroll Kanban board lanes horizontally with the mouse wheel when not
+// scrolling vertically inside an overflowing lane.
+document.addEventListener("wheel", event => {
+  if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+  const board = event.target?.closest?.("#board");
+  if (!board || board.scrollWidth <= board.clientWidth + 1) return;
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.deltaY === 0) return;
+  let delta = event.deltaY;
+  if (event.deltaMode === 1) delta *= 16;
+  else if (event.deltaMode === 2) delta *= board.clientHeight;
+  const lane = event.target.closest("#board .lane");
+  const onHeader = Boolean(event.target.closest("#board .lane > h2"));
+  if (lane && !onHeader && !event.shiftKey && lane.scrollHeight > lane.clientHeight + 1) {
+    const canScrollUp = delta < 0 && lane.scrollTop > 0;
+    const canScrollDown = delta > 0 && lane.scrollTop + lane.clientHeight < lane.scrollHeight - 1;
+    if (canScrollUp || canScrollDown) return;
+  }
+  const canScrollLeft = delta < 0 && board.scrollLeft > 0;
+  const canScrollRight = delta > 0 && board.scrollLeft + board.clientWidth < board.scrollWidth - 1;
+  if (!canScrollLeft && !canScrollRight) return;
+  event.preventDefault();
+  board.scrollLeft += delta;
+}, { passive: false });
+
 // Both bursts live inside the modal's top layer, above its backdrop. Sample
 // short ballistic paths once and let the browser play them without a frame loop.
 window.tenAgentBurst = dialog => {

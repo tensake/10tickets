@@ -71,7 +71,12 @@
 #board .lane {
     --lane-bg: var(--raised);
     min-block-size: clamp(13rem, 42dvh, 26rem);
-    padding: 0 calc(var(--lane-gap) * .65) calc(var(--lane-gap) * .65);
+    max-block-size: max(19rem, calc(100dvh - 17.5rem));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ak-border) transparent;
+    padding: 2px calc(var(--lane-gap) * .65) calc(var(--lane-gap) * .65);
     border-radius: calc(var(--ak-radius) + .4rem);
     background: var(--lane-bg);
     scroll-snap-align: start;

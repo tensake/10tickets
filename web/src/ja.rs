@@ -164,6 +164,8 @@ pub fn translate(en: &'static str) -> &'static str {
         "Create webhook" => "Webhook を作成",
         "Create workspace" => "ワークスペースを作成",
         "Create your workspace" => "ワークスペースを作成",
+        "Current" => "現在",
+        "Cleared" => "クリア済み",
         "Current parent" => "現在の親",
         "Current tickets" => "現在のチケット",
         "Decision" => "決定事項",

@@ -399,16 +399,7 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
                                 {if claim{report(c,id,rev)}else if reports.is_empty(){view!{<small>{c.t("Claim a ready ticket to record progress.","Возьмите доступную задачу для отчёта.")}</small>}.into_any()}else{().into_any()}}
                             </div>
                         </details>
-                        <details class="panel">
-                            <summary>{icon("history")}{c.t("History","История")}</summary>
-                            {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id}),move |h|items(&h).iter().map(|r|{
-                                let version=num(r,"revision");
-                                view!{<details><summary>"v"{version}" · "{actor(r)}" · "{board::event_name(c,&txt(r,"action"))}</summary>
-                                    <small>{event_time(r)}</small><p>{txt(&r["snapshot"],"title")}</p>{md(c,txt(&r["snapshot"],"description"))}
-                                    {(rev!=version).then(||icon_action("history",c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version}))))}
-                                </details>}
-                            }).collect_view().into_any())}
-                        </details>
+                        {history_panel(c, pid, id, rev)}
                     </div>
                 </div>
             </div>
@@ -416,6 +407,188 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
         },
     )
 }
+fn priority_name(c: Ctx, v: &V) -> String {
+    let n = num(v, "priority").clamp(0, 4) as usize;
+    board::priorities(c)[n].1.clone()
+}
+
+fn history_diffs(c: Ctx, snap: &V, prev: Option<&V>) -> Vec<(String, String)> {
+    let Some(old) = prev else {
+        return vec![];
+    };
+    let mut diffs = Vec::new();
+    if txt(old, "status") != txt(snap, "status") {
+        diffs.push((
+            c.t("Status", "Статус").into(),
+            format!("{} → {}", label(c, &txt(old, "status")), label(c, &txt(snap, "status"))),
+        ));
+    }
+    if num(old, "priority") != num(snap, "priority") {
+        diffs.push((
+            c.t("Priority", "Приоритет").into(),
+            format!("{} → {}", priority_name(c, old), priority_name(c, snap)),
+        ));
+    }
+    if txt(old, "type") != txt(snap, "type") {
+        diffs.push((
+            c.t("Type", "Тип").into(),
+            format!("{} → {}", label(c, &txt(old, "type")), label(c, &txt(snap, "type"))),
+        ));
+    }
+    if txt(old, "title") != txt(snap, "title") {
+        diffs.push((
+            c.t("Title", "Название").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if txt(old, "description") != txt(snap, "description") {
+        diffs.push((
+            c.t("Description", "Описание").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["assignee_id"] != snap["assignee_id"] {
+        let fmt = |v: &V| {
+            v["assignee_id"]
+                .as_i64()
+                .map(|uid| format!("#{uid}"))
+                .unwrap_or_else(|| c.t("Unassigned", "Не назначено").into())
+        };
+        diffs.push((
+            c.t("Assignee", "Исполнитель").into(),
+            format!("{} → {}", fmt(old), fmt(snap)),
+        ));
+    }
+    if old["labels"] != snap["labels"] {
+        let now_labels = strings(snap, "labels", ", ");
+        diffs.push((
+            c.t("Label", "Метки").into(),
+            if now_labels.is_empty() {
+                c.t("Cleared", "Очищено").into()
+            } else {
+                now_labels
+            },
+        ));
+    }
+    if old["due_at"] != snap["due_at"] {
+        let before = due_date(old);
+        let after = due_date(snap);
+        diffs.push((
+            c.t("Due date", "Срок").into(),
+            format!(
+                "{} → {}",
+                if before.is_empty() { "—" } else { &before },
+                if after.is_empty() { "—" } else { &after }
+            ),
+        ));
+    }
+    if old["estimate"] != snap["estimate"] {
+        let fmt = |v: &V| {
+            v["estimate"]
+                .as_i64()
+                .map(|m| format!("{m}m"))
+                .unwrap_or_else(|| "—".into())
+        };
+        diffs.push((
+            c.t("Estimate · min", "Оценка · мин").into(),
+            format!("{} → {}", fmt(old), fmt(snap)),
+        ));
+    }
+    if old["milestone_id"] != snap["milestone_id"] {
+        diffs.push((
+            c.t("Milestone", "Этап").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["criteria"] != snap["criteria"] {
+        diffs.push((
+            c.t("Acceptance criteria", "Критерии приёмки").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    if old["links"] != snap["links"] || old["relations"] != snap["relations"] {
+        diffs.push((
+            c.t("Links", "Связи").into(),
+            c.t("Updated", "Обновлено").into(),
+        ));
+    }
+    diffs
+}
+
+fn history_panel(c: Ctx, pid: i64, id: i64, rev: i64) -> AnyView {
+    view! {
+        <details class="panel history-panel">
+            <summary>{icon("history")}{c.t("History","История")}</summary>
+            {load(c,"list_ticket_history",json!({"project_id":pid,"ticket_id":id,"limit":50}),move |h|{
+                let entries = items(&h);
+                if entries.is_empty() {
+                    return empty(c, c.t("No changes yet.", "Изменений пока нет."));
+                }
+                view! {
+                    <ol class="history-timeline">
+                        {entries.iter().enumerate().map(|(i, r)|{
+                            let version = num(r, "revision");
+                            let is_current = version == rev;
+                            let snap = &r["snapshot"];
+                            let prev = entries.get(i + 1).map(|p| &p["snapshot"]);
+                            let diffs = history_diffs(c, snap, prev);
+                            let action_name = board::event_name(c, &txt(r, "action"));
+                            let snap_title = txt(snap, "title");
+                            let snap_desc = txt(snap, "description");
+                            let snap_status = label(c, &txt(snap, "status"));
+                            let snap_type = label(c, &txt(snap, "type"));
+                            let snap_priority = priority_name(c, snap);
+                            let when = timestamp(&r["created_at"]);
+                            view! {
+                                <li class="history-item" class:current=is_current>
+                                    <details class="history-entry">
+                                        <summary class="history-summary">
+                                            <span class="history-head">
+                                                <span class="history-rev">"v"{version}</span>
+                                                <span class="history-action">{action_name}</span>
+                                                {is_current.then(||view!{<Badge tone=Tone::Info>{c.t("Current","Текущая")}</Badge>})}
+                                            </span>
+                                            <span class="history-meta">
+                                                {actor(r)}
+                                                <time>{when}</time>
+                                            </span>
+                                        </summary>
+                                        <div class="history-body stack tight">
+                                            {(!diffs.is_empty()).then(||view!{
+                                                <ul class="history-diffs">
+                                                    {diffs.into_iter().map(|(field, change)|view!{
+                                                        <li><span class="diff-field">{field}</span><span class="diff-val">{change}</span></li>
+                                                    }).collect_view()}
+                                                </ul>
+                                            })}
+                                            <div class="history-snapshot stack tight">
+                                                <div class="line history-badges">
+                                                    <Badge>{snap_status}</Badge>
+                                                    <Badge>{snap_type}</Badge>
+                                                    <Badge>{snap_priority}</Badge>
+                                                </div>
+                                                <strong class="history-title">{snap_title}</strong>
+                                                {(!snap_desc.trim().is_empty()).then(||view!{
+                                                    <div class="history-desc">{md(c, snap_desc)}</div>
+                                                })}
+                                            </div>
+                                            {(!is_current).then(||view!{
+                                                <div class="history-footer">
+                                                    {icon_action("history",c.t("Restore this version","Восстановить версию"),move ||change(c,"restore_ticket",id,rev,json!({"revision":version})))}
+                                                </div>
+                                            })}
+                                        </div>
+                                    </details>
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ol>
+                }.into_any()
+            })}
+        </details>
+    }.into_any()
+}
+
 fn event_time(v: &V) -> String {
     format!(" · {}", timestamp(&v["created_at"]))
 }

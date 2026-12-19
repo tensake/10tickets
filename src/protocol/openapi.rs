@@ -123,6 +123,18 @@ const HTTP_ONLY: &[(&str, &str, Access, &str)] = &[
         "",
     ),
     (
+        "get_github_integration",
+        "Read GitHub integration settings for a project (admin/owner only).",
+        Session,
+        "project_id",
+    ),
+    (
+        "configure_github_integration",
+        "Configure GitHub webhook and auto-linking for a project (requires password/OTP).",
+        SessionWrite,
+        "project_id repo? enabled? auto_link_pr? auto_transition? rotate_secret? password otp?",
+    ),
+    (
         "get_workspace_dashboard",
         "Changes and daily counts for accessible workspace projects.",
         Project,
@@ -443,6 +455,9 @@ fn render() -> Value {
     paths["/api/v1/avatar/{user}"] = json!({"get":{"operationId":"get_avatar","summary":"Workspace member thumbnail","security":Session.security(),
         "parameters":[{"name":"user","in":"path","required":true,"schema":{"type":"integer"}}],
         "responses":{"200":{"description":"Profile photo","content":{"image/jpeg":{}}}}}});
+    paths["/api/v1/github/webhook/{project}"] = json!({"post":{"operationId":"github_webhook","summary":"Signed GitHub webhook receiver (X-Hub-Signature-256)",
+        "parameters":[{"name":"project","in":"path","required":true,"schema":{"type":"integer"}}],
+        "responses":{"200":{"description":"Webhook processed"}}}});
     let mut out = json!({
         "openapi":"3.1.0",
         "info":{"title":"10Tickets REST and live events","version":env!("CARGO_PKG_VERSION"),

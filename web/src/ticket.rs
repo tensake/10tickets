@@ -388,6 +388,7 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
                     </div>
                     <div class="stack ticket-side">
                         {properties(c,&t)}
+                        {github_panel(c,&t)}
                         {relations(c,&t)}
                         {records::attachments(c,"ticket_id",id)}
                         <details class="panel" open=claim || !reports.is_empty()>
@@ -592,6 +593,182 @@ fn history_panel(c: Ctx, pid: i64, id: i64, rev: i64) -> AnyView {
 fn event_time(v: &V) -> String {
     format!(" · {}", timestamp(&v["created_at"]))
 }
+fn parse_github_url(url: &str) -> Option<(&'static str, String, String)> {
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("http://github.com/"))?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let repo = format!("{}/{}", parts[0], parts[1]);
+    let ref_part = parts[3].split(['?', '#']).next().unwrap_or("");
+    if ref_part.is_empty() {
+        return None;
+    }
+    match parts[2] {
+        "pull" => Some(("pr", repo, format!("PR #{ref_part}"))),
+        "issues" => Some(("issue", repo, format!("Issue #{ref_part}"))),
+        "commit" => Some(("commit", repo, format!("Commit {}", &ref_part[..ref_part.len().min(7)]))),
+        _ => None,
+    }
+}
+
+fn branch_slug(key: &str, title: &str) -> String {
+    let mut slug = key.to_ascii_lowercase();
+    let mut last_dash = false;
+    let mut added = 0usize;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if added == 0 {
+                slug.push('-');
+            }
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+            added += 1;
+            if added >= 36 {
+                break;
+            }
+        } else if !last_dash && added > 0 {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    slug.trim_end_matches('-').to_string()
+}
+
+fn github_panel(c: Ctx, t: &V) -> AnyView {
+    let id = num(t, "id");
+    let rev = num(t, "revision");
+    let archived = yes(t, "archived");
+    let key = txt(t, "key");
+    let title = txt(t, "title");
+    let branch = branch_slug(&key, &title);
+    let existing_links: Vec<String> = rows(t, "links")
+        .iter()
+        .filter_map(V::as_str)
+        .map(String::from)
+        .collect();
+    let gh_rows = rows(t, "github_links");
+    // Merge structured webhook links with any manually added GitHub URLs in `links`.
+    let mut entries: Vec<(String, String, String, String, String, String)> = gh_rows
+        .iter()
+        .map(|g| {
+            let kind = txt(g, "kind");
+            let ref_id = txt(g, "ref_id");
+            let label_text = match kind.as_str() {
+                "pr" => format!("PR #{ref_id}"),
+                "issue" => format!("Issue #{ref_id}"),
+                _ => format!("Commit {ref_id}"),
+            };
+            (
+                label_text,
+                txt(g, "repo"),
+                txt(g, "title"),
+                txt(g, "url"),
+                txt(g, "state"),
+                txt(g, "branch"),
+            )
+        })
+        .collect();
+    for url in &existing_links {
+        if entries.iter().any(|(_, _, _, u, _, _)| u == url) {
+            continue;
+        }
+        if let Some((_, repo, label_text)) = parse_github_url(url) {
+            entries.push((label_text, repo, String::new(), url.clone(), String::new(), String::new()));
+        }
+    }
+    let copied = RwSignal::new(false);
+    let copy_branch = branch.clone();
+    let pid = c.pid();
+    let links_for_submit = existing_links.clone();
+    view! {
+        <section class="panel stack github-panel">
+            <h2>{icon("github")}{c.t("GitHub","GitHub")}</h2>
+            {if entries.is_empty() {
+                view!{<small>{c.t("No pull requests or commits linked yet.","PR и коммиты пока не привязаны.")}</small>}.into_any()
+            } else {
+                view!{<div class="stack tight github-list">
+                    {entries.into_iter().map(|(label_text, repo, item_title, url, state, br)| {
+                        let tone = match state.as_str() {
+                            "merged" => Tone::Success,
+                            "open" => Tone::Info,
+                            "closed" => Tone::Danger,
+                            _ => Tone::Neutral,
+                        };
+                        let state_label = match state.as_str() {
+                            "merged" => c.t("Merged", "Слит"),
+                            "open" => c.t("Open", "Открыт"),
+                            "draft" => c.t("Draft", "Черновик"),
+                            "closed" => c.t("Closed", "Закрыт"),
+                            "pushed" => c.t("Commit", "Коммит"),
+                            _ => "",
+                        };
+                        view! {
+                            <a class="github-item" href=url rel="noreferrer" target="_blank">
+                                <span class="github-item-head">
+                                    {icon("git-pr")}
+                                    <strong>{label_text}</strong>
+                                    {(!state_label.is_empty()).then(||view!{<Badge tone=tone>{state_label}</Badge>})}
+                                </span>
+                                {(!item_title.is_empty()).then(||view!{<span class="github-item-title">{item_title}</span>})}
+                                <small>{repo}{(!br.is_empty()).then(||format!(" · {br}"))}</small>
+                            </a>
+                        }
+                    }).collect_view()}
+                </div>}.into_any()
+            }}
+            <div class="github-branch">
+                <code title=c.t("Suggested branch name","Рекомендуемое имя ветки")>{branch}</code>
+                <button type="button" class="copy-branch" aria-label=c.t("Copy branch name","Скопировать имя ветки") on:click=move |_| {
+                    let clip = window().navigator().clipboard();
+                    let _ = clip.write_text(&copy_branch);
+                    copied.set(true);
+                    set_timeout(move || { let _ = copied.try_set(false); }, std::time::Duration::from_secs(2));
+                }>{move || if copied.get() { icon("check") } else { icon("copy") }}</button>
+            </div>
+            {(!archived).then(||view!{
+                <details>
+                    <summary>{icon("plus")}{c.t("Link PR or commit","Привязать PR или коммит")}</summary>
+                    <form class="stack tight" on:submit=move |e|{
+                        let f = form(e);
+                        let raw = val(&f, "gh_url").trim().to_string();
+                        if raw.is_empty() { return; }
+                        let mut next_links = links_for_submit.clone();
+                        let pid_now = pid;
+                        spawn_local(async move {
+                            let resolved = if let Some(num_str) = raw.strip_prefix('#').filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+                                match c.call("get_project_context", json!({"project_id": pid_now, "fields": ["repository"]})).await {
+                                    Ok(ctx) => {
+                                        let repo = txt(&ctx, "repository").trim_end_matches('/').trim_end_matches(".git").to_string();
+                                        if repo.starts_with("https://github.com/") || repo.starts_with("http://github.com/") {
+                                            format!("{repo}/pull/{num_str}")
+                                        } else {
+                                            c.error.set(c.t("Set a GitHub repository URL in Project Settings or paste the full PR URL.", "Укажите GitHub-репозиторий в настройках проекта или вставьте полный URL PR.").into());
+                                            return;
+                                        }
+                                    }
+                                    Err(err) => { c.error.set(err); return; }
+                                }
+                            } else {
+                                raw
+                            };
+                            if !next_links.contains(&resolved) {
+                                next_links.push(resolved);
+                            }
+                            change(c, "update_ticket", id, rev, json!({"links": next_links}));
+                        });
+                    }>
+                        <input class="ak-input" name="gh_url" placeholder=c.t("https://github.com/…/pull/12 or #12","https://github.com/…/pull/12 или #12") aria-label=c.t("GitHub PR or commit URL","URL PR или коммита GitHub") required/>
+                        {icon_submit(c, "link", c.t("Link to ticket","Привязать к задаче"))}
+                    </form>
+                </details>
+            })}
+        </section>
+    }.into_any()
+}
+
 fn relations(c: Ctx, t: &V) -> AnyView {
     let id = num(t, "id");
     let rev = num(t, "revision");

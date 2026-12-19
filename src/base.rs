@@ -211,6 +211,7 @@ impl Database {
             include_str!("../migrations/009_workspace.sql"),
             include_str!("../migrations/010_snow.sql"),
             include_str!("../migrations/011_profile_color.sql"),
+            crate::github::SCHEMA,
         ];
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize;

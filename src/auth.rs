@@ -357,6 +357,8 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "disable_webhook"
             | "test_webhook"
             | "replay_webhook"
+            | "get_github_integration"
+            | "configure_github_integration"
             | "list_users"
             | "list_invites"
     ) {
@@ -393,13 +395,14 @@ pub async fn handle(app: &App, h: &HeaderMap, op: String, v: Value) -> Result<Re
             | "list_sessions"
             | "list_users"
             | "list_invites"
+            | "get_github_integration"
             | "join_workspace"
     ) {
         let c = cred.ok_or_else(Error::auth)?;
         return app
             .db
             .call(move |tx| {
-                let a = c.resolve(tx, !op.starts_with("list_"))?;
+                let a = c.resolve(tx, !op.starts_with("list_") && !op.starts_with("get_"))?;
                 profile(tx, &a, &op, &v, &c)
             })
             .await;
@@ -656,6 +659,7 @@ fn profile(tx: &Transaction, a: &Actor, op: &str, v: &Value, c: &Credential) -> 
         }
         "list_avatars" => crate::avatar::directory(tx, u)?,
         "list_profile_colors" => crate::avatar::colors(tx, u)?,
+        "get_github_integration" => crate::github::get_config(tx, a, v)?,
         "update_profile" => {
             if let Some(nav) = v.get("navigation") {
                 // Ordered tab names, prefixed with a minus when hidden.
@@ -907,6 +911,9 @@ fn manage(
         }
         "create_webhook" | "disable_webhook" | "test_webhook" | "replay_webhook" => {
             return crate::collab::manage_hook(tx, a, op, v, trusted_webhooks);
+        }
+        "configure_github_integration" => {
+            return crate::github::configure(tx, a, v);
         }
         "transfer_project" => return access::transfer(tx, a, v),
         "set_role" | "remove_member" | "set_project_access" => return access::manage(tx, a, op, v),

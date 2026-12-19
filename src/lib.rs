@@ -4,6 +4,7 @@ mod avatar;
 pub mod base;
 pub mod collab;
 pub mod domain;
+pub mod github;
 mod portable;
 mod presence;
 pub mod protocol;
@@ -174,6 +175,7 @@ pub fn router(config: Config) -> Result<Router> {
         .merge(protocol::router())
         .merge(presence::router())
         .merge(collab::router())
+        .merge(github::router())
         .fallback_service(assets)
         .layer(middleware::from_fn_with_state(app.clone(), security))
         .with_state(app))

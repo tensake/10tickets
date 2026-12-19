@@ -706,6 +706,33 @@ summary .user-photo, .presence .user-photo { margin-inline-end:.42rem; }
     .history-item.current::after { background:Highlight; border-color:Highlight; }
 }
 .ticket-side .ticket-links details > summary { color:var(--ak-accent); font-size:.85rem; }
+.ticket-side .github-panel { gap:.75rem; }
+.ticket-side .github-panel details { border:0; }
+.ticket-side .github-panel details > summary { padding:0; list-style:none; color:var(--ak-accent); font-size:.85rem; }
+.github-list { gap:.42rem; }
+.github-item {
+    display:grid; gap:.2rem; padding:.55rem .65rem; border-radius:var(--ak-radius);
+    background:var(--soft); color:var(--ink); text-decoration:none;
+    border:1px solid var(--line);
+}
+.github-item:hover { border-color:var(--ak-accent); text-decoration:none; }
+.github-item-head { display:flex; align-items:center; gap:.38rem; font-size:.84rem; }
+.github-item-head .icon { width:.95rem; height:.95rem; color:var(--ak-accent); }
+.github-item-head .ak-badge { margin-inline-start:auto; font-size:.68rem; min-height:1.15rem; }
+.github-item-title { font-size:.82rem; color:var(--ink); line-height:1.35; }
+.github-item small { font-size:.75rem; color:var(--dim); }
+.github-branch {
+    display:flex; align-items:center; gap:.4rem;
+    padding:.3rem .4rem .3rem .65rem; border-radius:var(--ak-radius);
+    background:var(--soft);
+}
+.github-branch code {
+    flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    font-size:.76rem; color:var(--dim);
+}
+.github-branch .copy-branch { display:grid; place-items:center; flex:none; color:var(--dim); }
+.github-branch .copy-branch:hover { color:var(--ak-accent); }
+.github-endpoint .secret { margin-block:.25rem 0; padding:.6rem .75rem; font-size:.78rem; }
 .tickets .ticket-side .duo { grid-template-columns:minmax(0,1fr); }
 .ticket-side .ak-input[type=file] { width:100%; font-size:.85rem; }
 .ticket-page .ak-button { gap:.4rem; }

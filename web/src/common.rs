@@ -293,6 +293,8 @@ pub fn icon(key: &str) -> AnyView {
         "close" => "m6 6 12 12M18 6 6 18",
         "more" => "M5 12h.2m6.8 0h.2m6.8 0h.2",
         "arrow" => "M4 12h16m-7-7 7 7-7 7",
+        "git-pr" => "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
+        "github" => "M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21",
         _ => "M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0",
     };
     view!{<svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=d/></svg>}.into_any()

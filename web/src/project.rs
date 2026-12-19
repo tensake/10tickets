@@ -305,6 +305,7 @@ fn project_settings(c: Ctx, pid: i64) -> AnyView {
                         {rows(&p,key).iter().map(|t|view!{<a class="row" href=c.href(&format!("ticket/{}",t["id"]))><code>{txt(t,"key")}</code><b>{txt(t,"title")}</b>{board::claim(c,t)}</a>}).collect_view()}
                     </section>}).collect_view()}
                 {admin.then(||workflow(c,&p))}
+                {admin.then(||github_settings(c,pid))}
                 {admin.then(||hooks::hooks(c))}
                 {portable::panel(c,admin)}
             </div>
@@ -312,6 +313,64 @@ fn project_settings(c: Ctx, pid: i64) -> AnyView {
         },
     )
 }
+fn github_settings(c: Ctx, pid: i64) -> AnyView {
+    let open = RwSignal::new(false);
+    let webhook_url = format!(
+        "{}/api/v1/github/webhook/{pid}",
+        window().location().origin().unwrap_or_default()
+    );
+    view! {<section class="panel">
+        <button type="button" class="disclosure" aria-expanded=move ||open.get().to_string() on:click=move |_|open.update(|v|*v = !*v)>{icon("github")}{c.t("GitHub integration","Интеграция с GitHub")}</button>
+        {move ||open.get().then(|| {
+            let webhook_url = webhook_url.clone();
+            load(c, "get_github_integration", json!({"project_id": pid}), move |cfg| {
+                let enabled = yes(&cfg, "enabled");
+                let has_secret = yes(&cfg, "has_secret");
+                let auto_link = yes(&cfg, "auto_link_pr");
+                let auto_trans = yes(&cfg, "auto_transition");
+                let repo = txt(&cfg, "repo");
+                let endpoint = webhook_url.clone();
+                view! {<div class="stack">
+                    <div class="spread">
+                        <small>{c.t("Link PRs, commits and issues mentioning ticket keys, and move tickets automatically on PR open/merge.","Привязывайте PR, коммиты и задачи по ключам задач и обновляйте статус при открытии и слиянии PR.")}</small>
+                        <Badge tone=if enabled {Tone::Success} else {Tone::Neutral}>{if enabled {c.t("Enabled","Включено")} else {c.t("Disabled","Отключено")}}</Badge>
+                    </div>
+                    <div class="stack tight github-endpoint">
+                        <small>{c.t("GitHub webhook Payload URL (Content type: application/json · Events: Pull requests, Pushes, Issues)","URL вебхука GitHub (Content type: application/json · События: Pull requests, Pushes, Issues)")}</small>
+                        <code class="secret">{endpoint}</code>
+                    </div>
+                    <form class="stack" id="github-config" method="post" on:submit=move |e|{
+                        let f = form(e);
+                        let body = confirmed(&f, json!({
+                            "project_id": pid,
+                            "repo": val(&f, "repo"),
+                            "enabled": f.has("enabled"),
+                            "auto_link_pr": f.has("auto_link_pr"),
+                            "auto_transition": f.has("auto_transition"),
+                            "rotate_secret": f.has("rotate_secret"),
+                        }));
+                        c.submit("configure_github_integration", body, move |res| {
+                            if let Some(secret) = res["webhook_secret"].as_str() && !secret.is_empty() {
+                                c.show_secret(c.t("GitHub webhook secret","Секрет вебхука GitHub"), secret);
+                            }
+                            account::reset_form("github-config");
+                            c.refresh();
+                        });
+                    }>
+                        {input("repo", c.t("GitHub repository (owner/repo or URL)","Репозиторий GitHub (owner/repo или URL)"), repo, false)}
+                        <Checkbox name="enabled".to_string() checked=enabled label=c.t("Enable GitHub webhook","Включить вебхук GitHub")/>
+                        <Checkbox name="auto_link_pr".to_string() checked=auto_link label=c.t("Auto-link PRs, commits and issues","Автоматически привязывать PR, коммиты и задачи")/>
+                        <Checkbox name="auto_transition".to_string() checked=auto_trans label=c.t("Auto-move tickets to Review on PR open and Done on merge","Переводить в проверку при открытии PR и завершать при слиянии")/>
+                        {has_secret.then(||view!{<Checkbox name="rotate_secret".to_string() checked=false label=c.t("Rotate webhook signing secret","Обновить ключ подписи вебхука")/>})}
+                        {reauth(c)}
+                        {icon_submit(c, "check", c.t("Save GitHub settings","Сохранить настройки GitHub"))}
+                    </form>
+                </div>}.into_any()
+            })
+        })}
+    </section>}.into_any()
+}
+
 fn workflow(c: Ctx, p: &V) -> AnyView {
     let pid = c.pid();
     let wr = num(p, "workflow_revision");

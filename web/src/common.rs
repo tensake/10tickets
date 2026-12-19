@@ -81,7 +81,7 @@ pub fn photo(c: Ctx, uid: i64, fallback: String) -> AnyView {
     (move ||{
         let rev=version.get();
         if rev>0{
-            view!{<img class="user-photo" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
+            view!{<img class="user-photo" width="22" height="22" loading="lazy" alt="" src=format!("/api/v1/avatar/{uid}?v={rev}")/>}.into_any()
         }else if fallback.is_empty(){().into_any()}
         else{view!{<i class="monogram">{fallback.clone()}</i>}.into_any()}
     }).into_any()

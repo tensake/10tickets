@@ -316,14 +316,35 @@ pub fn layout(c: Ctx) -> AnyView {
 /// establish presence. Hidden tabs expire server-side after the final pulse.
 fn viewers(c: Ctx) -> AnyView {
     let people = RwSignal::new(Vec::<V>::new());
+    let last_pid = RwSignal::new(0i64);
+    let seq = RwSignal::new(0u64);
     Effect::new(move || {
         let route = c.route.get();
         let pid = route.project;
-        people.set(vec![]);
+        let ticket = (route.page == "ticket" && route.id > 0).then_some(route.id);
+        let generation = seq.get_untracked().wrapping_add(1);
+        seq.set(generation);
         if pid <= 0 {
+            last_pid.set(0);
+            if people.with_untracked(|cur| !cur.is_empty()) {
+                people.set(vec![]);
+            }
             return;
         }
-        let ticket = (route.page == "ticket" && route.id > 0).then_some(route.id);
+        if last_pid.get_untracked() != pid {
+            last_pid.set(pid);
+            if people.with_untracked(|cur| !cur.is_empty()) {
+                people.set(vec![]);
+            }
+        } else if ticket.is_none()
+            && people.with_untracked(|cur| cur.iter().any(|p| yes(p, "viewing_ticket")))
+        {
+            people.update(|cur| {
+                for p in cur.iter_mut() {
+                    p["viewing_ticket"] = false.into();
+                }
+            });
+        }
         let pulse = move || {
             if document().hidden() {
                 return;
@@ -332,18 +353,21 @@ fn viewers(c: Ctx) -> AnyView {
                 let result = c
                     .call("presence", json!({"project_id":pid,"ticket_id":ticket}))
                     .await;
-                if c.pid() != pid || people.is_disposed() {
+                if people.is_disposed()
+                    || seq.get_untracked() != generation
+                    || c.pid() != pid
+                {
                     return;
                 }
-                people.set(
-                    result
-                        .ok()
-                        .map(|v| items(&v))
-                        .unwrap_or_default()
+                if let Ok(v) = result {
+                    let next: Vec<V> = items(&v)
                         .into_iter()
                         .filter(|v| num(v, "user_id") != c.uid())
-                        .collect(),
-                );
+                        .collect();
+                    if people.with_untracked(|cur| *cur != next) {
+                        people.set(next);
+                    }
+                }
             });
         };
         pulse();
@@ -351,14 +375,18 @@ fn viewers(c: Ctx) -> AnyView {
             on_cleanup(move || handle.clear());
         }
     });
-    (move ||{
-        let viewers=people.get();
-        (!viewers.is_empty()).then(||view!{<div class="line presence">
-            {viewers.iter().take(8).map(|person|{
-                let status=if yes(person,"viewing_ticket"){c.t("viewing this ticket","смотрит эту задачу")}else{c.t("online in project","в проекте")};
-                let name=txt(person,"username");
-                view!{<span>{photo(c,num(person,"user_id"),String::new())}<b>{name}</b>" · "{status}</span>}
-            }).collect_view()}
-        </div>})
-    }).into_any()
+    view! {
+        <div class="presence-slot" aria-live="polite">
+            {move ||{
+                let viewers=people.get();
+                (!viewers.is_empty()).then(||view!{<div class="line presence">
+                    {viewers.iter().take(8).map(|person|{
+                        let status=if yes(person,"viewing_ticket"){c.t("viewing this ticket","смотрит эту задачу")}else{c.t("online in project","в проекте")};
+                        let name=txt(person,"username");
+                        view!{<span class="presence-chip">{photo(c,num(person,"user_id"),String::new())}<b>{name}</b>" · "{status}</span>}
+                    }).collect_view()}
+                </div>})
+            }}
+        </div>
+    }.into_any()
 }

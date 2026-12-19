@@ -196,7 +196,7 @@ body { margin: 0; background: #11111b; }
 .wire { font-size:.78rem; color:var(--dim); }
 .wire::before,.state::before { content:""; display:inline-block; margin-inline-end:.4rem; height:.48rem; width:.48rem; border-radius:50%; background:var(--dot,var(--ak-warning)); vertical-align:.08em; }
 .live { --dot:var(--ak-success); }
-#main { padding:clamp(1rem,3.5cqi,2.9rem); max-width:94rem; margin-inline:auto; }
+#main { padding:clamp(.4rem,1.4cqi,1.25rem) clamp(1rem,3.5cqi,2.9rem) clamp(1rem,3.5cqi,2.9rem); max-width:94rem; margin-inline:auto; }
 #main:has(#board) { max-width:none; }
 #heading:focus { outline:none; }
 .toolbar,.filters,.switch { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
@@ -342,8 +342,23 @@ body { margin: 0; background: #11111b; }
     .tickets .toolbar .filters .ak-input { min-width:43%; }
 }
 
-.tickets .presence { margin-bottom:.9rem; font-size:.85rem; color:var(--dim); }
+.tickets .presence-slot {
+    min-block-size:1.85rem; margin-bottom:.55rem;
+    display:flex; align-items:center;
+    contain:layout style;
+}
+.tickets .presence { font-size:.82rem; color:var(--dim); gap:.45rem .65rem; }
+.tickets .presence-chip {
+    display:inline-flex; align-items:center; gap:.28rem;
+    padding:.14rem .55rem; border-radius:1rem; background:var(--raised);
+    line-height:1.35;
+}
+.tickets .presence-chip::before {
+    content:""; width:.45rem; height:.45rem; border-radius:50%;
+    background:var(--ak-success); flex:none;
+}
 .tickets .presence b { color:var(--ak-success); }
+.tickets .presence .user-photo { margin-inline-end:.12rem; width:1.15rem; height:1.15rem; }
 .tickets .saved { border:0; position:relative; }
 .tickets .saved-options { padding:.8rem; border-radius:var(--ak-radius); background:var(--raised); box-shadow:0 .6rem 1.6rem #0003; min-width:min(17rem,68vw); }
 .tickets .toolbar .saved-options { position:absolute; right:0; z-index:2; }
@@ -361,7 +376,7 @@ body { margin: 0; background: #11111b; }
 
 
 /* Keep work and activity independently scannable across wide desks. */
-#main:has(.dashboard) { max-width:none; padding:clamp(1rem,2.4cqi,2rem); padding-top:.9rem; }
+#main:has(.dashboard) { max-width:none; padding:clamp(.4rem,1.4cqi,.9rem) clamp(1rem,2.4cqi,2rem) clamp(1rem,2.4cqi,2rem); }
 .dashboard {
     --ak-section-padding:calc(var(--gap) + .3rem);
     display:grid;
@@ -506,7 +521,7 @@ summary .user-photo, .presence .user-photo { margin-inline-end:.42rem; }
 .idea-preview .clip { flex:1; -webkit-line-clamp:2; }
 
 /* Ticket detail */
-#main:has(.ticket-page) { padding-top:1rem; max-width:84rem; }
+#main:has(.ticket-page) { padding-top:.45rem; max-width:84rem; }
 #main:has(.ticket-page) #heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .ticket-layout { display:grid; grid-template-columns:minmax(0,1fr) clamp(18rem,29cqi,23rem); align-items:start; gap:calc(var(--gap) * 1.35); }
 .ticket-page .icon { width:1.05rem; height:1.05rem; }

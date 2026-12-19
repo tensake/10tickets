@@ -285,6 +285,37 @@ window.tenRememberBackground = () => requestAnimationFrame(() => {
   try { sessionStorage.setItem("10tickets.background", color); } catch {}
 });
 
+// Decode raster images locally into a small data URL for safe previews under img-src 'self' data:.
+window.tenPreviewBlob = async blob => {
+  if (!blob || blob.size > 16 * 1024 * 1024) return "";
+  try {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const max = 320;
+      const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", .84);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return "";
+  }
+};
+window.tenPreviewAttachment = async url => {
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) return "";
+    return await window.tenPreviewBlob(await res.blob());
+  } catch {
+    return "";
+  }
+};
+
 // Scroll Kanban board lanes horizontally with the mouse wheel when not
 // scrolling vertically inside an overflowing lane.
 document.addEventListener("wheel", event => {

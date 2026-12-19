@@ -14,7 +14,7 @@ leptos = { version = "=0.8.23", default-features = false, features = ["csr"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = ["EventSource","MessageEvent","Event","Window","Location","FormData","HtmlFormElement","HtmlInputElement","DataTransfer","DragEvent","Storage","HtmlSelectElement","KeyboardEvent","MouseEvent","File","FileList","Blob","Url","HtmlAnchorElement","Crypto","History","HtmlDialogElement","Navigator","Clipboard"] }
+web-sys = { version = "=0.3.107", features = ["EventSource","MessageEvent","Event","Window","Location","FormData","HtmlFormElement","HtmlInputElement","DataTransfer","DataTransferItem","DataTransferItemList","DragEvent","ClipboardEvent","Storage","HtmlSelectElement","KeyboardEvent","MouseEvent","File","FileList","Blob","Url","HtmlAnchorElement","Crypto","History","HtmlDialogElement","Navigator","Clipboard"] }
 gloo-net = { version = "=0.6.0", default-features = false, features = ["http", "json"] }
 serde_json = "=1.0.157"
 send_wrapper = "=0.6.0"

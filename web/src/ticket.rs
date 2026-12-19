@@ -107,6 +107,51 @@ fn editor(c: Ctx, t: V, editing: RwSignal<bool>) -> AnyView {
         },
     )
 }
+#[derive(Clone)]
+struct PendingFile {
+    id: u64,
+    name: String,
+    size: u64,
+    preview: RwSignal<String>,
+    file: send_wrapper::SendWrapper<web_sys::File>,
+}
+
+fn queue_files(
+    pending: RwSignal<Vec<PendingFile>>,
+    next_id: RwSignal<u64>,
+    files: Vec<web_sys::File>,
+) {
+    for file in files {
+        let fid = next_id.get_untracked().wrapping_add(1);
+        next_id.set(fid);
+        let name = records::normalized_filename(&file, fid as usize);
+        let size = file.size().max(0.0) as u64;
+        let preview = RwSignal::new(String::new());
+        if file.type_().starts_with("image/") || records::is_image_name(&name) {
+            let blob: web_sys::Blob = file.clone().into();
+            spawn_local(async move {
+                if let Some(data) = records::preview_blob(blob).await.as_string()
+                    && !data.is_empty()
+                    && !preview.is_disposed()
+                {
+                    preview.set(data);
+                }
+            });
+        }
+        pending.update(|list| {
+            if list.len() < 16 {
+                list.push(PendingFile {
+                    id: fid,
+                    name,
+                    size,
+                    preview,
+                    file: send_wrapper::SendWrapper::new(file),
+                });
+            }
+        });
+    }
+}
+
 fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> AnyView {
     let id = num(t, "id");
     let rev = num(t, "revision");
@@ -170,8 +215,45 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
     let original = t.clone();
     let description = RwSignal::new(txt(t, "description"));
     let criteria = rows(t, "criteria");
+    let pending_files = RwSignal::new(Vec::<PendingFile>::new());
+    let next_file_id = RwSignal::new(0u64);
+    let drop_over = RwSignal::new(false);
+    let pid = c.pid();
     view!{
-        <form class="stack ticket-form" id=if new{"new-ticket"}else{"edit-ticket"} on:submit=move |e|{
+        <form class="stack ticket-form" class:drop-active=move || new && drop_over.get() id=if new{"new-ticket"}else{"edit-ticket"}
+            on:dragover=move |e: web_sys::DragEvent| {
+                if new && e.data_transfer().is_some() {
+                    e.prevent_default();
+                    drop_over.set(true);
+                }
+            }
+            on:dragleave=move |_| {
+                if new {
+                    drop_over.set(false);
+                }
+            }
+            on:drop=move |e: web_sys::DragEvent| {
+                if new {
+                    e.prevent_default();
+                    drop_over.set(false);
+                    if let Some(dt) = e.data_transfer() {
+                        let files = records::extract_transfer_files(&dt);
+                        if !files.is_empty() {
+                            queue_files(pending_files, next_file_id, files);
+                        }
+                    }
+                }
+            }
+            on:paste=move |e: web_sys::ClipboardEvent| {
+                if new && let Some(dt) = e.clipboard_data() {
+                    let files = records::extract_transfer_files(&dt);
+                    if !files.is_empty() {
+                        e.prevent_default();
+                        queue_files(pending_files, next_file_id, files);
+                    }
+                }
+            }
+            on:submit=move |e|{
             let f=form(e);
             let mut values=rows(&original,"criteria");
             for (i,v) in values.iter_mut().enumerate(){
@@ -181,14 +263,29 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
             }
             values.retain(|v|!v.is_null());
             values.extend(split(&f,"criteria",'\n').into_iter().map(V::String));
-            let mut v=json!({"project_id":c.pid(),"title":val(&f,"title"),"description":val(&f,"description"),"type":val(&f,"type"),"status":val(&f,"status"),
+            let mut v=json!({"project_id":pid,"title":val(&f,"title"),"description":val(&f,"description"),"type":val(&f,"type"),"status":val(&f,"status"),
                 "priority":int(&f,"priority"),"assignee_id":int(&f,"assignee_id"),"estimate":int(&f,"estimate"),"parent_id":int(&f,"parent_id"),
                 "labels":split(&f,"labels",','),"links":split(&f,"links",'\n'),"milestone_id":int(&f,"milestone_id"),"due_at":due(&f),"criteria":values});
             if val(&f,"due_at")==due_date(&original){v["due_at"]=original["due_at"].clone();}
             if new{
+                let queued: Vec<web_sys::File> = pending_files
+                    .with_untracked(|list| list.iter().map(|item| (*item.file).clone()).collect());
                 c.submit("create_ticket",v,move |ticket|{
+                    let tid = num(&ticket, "id");
                     c.filter.update(|f|f["new"]=V::Null);
-                    c.go(&format!("ticket/{}",ticket["id"]));
+                    if queued.is_empty() {
+                        c.go(&format!("ticket/{tid}"));
+                    } else {
+                        c.busy.set(true);
+                        spawn_local(async move {
+                            let (_, failed) = records::upload_files(c, pid, "ticket_id", tid, queued).await;
+                            c.busy.set(false);
+                            if failed > 0 {
+                                c.error.set(c.t("Ticket created, but some attachments failed to upload.", "Задача создана, но часть вложений не удалось загрузить.").into());
+                            }
+                            c.go(&format!("ticket/{tid}"));
+                        });
+                    }
                 });
             }else{
                 c.submit("update_ticket",request(c,id,rev,v),move |_|{
@@ -205,6 +302,54 @@ fn edit_form(c: Ctx, t: &V, ctx: &V, members: &V, editing: RwSignal<bool>) -> An
                 <details><summary>{c.t("Preview","Предпросмотр")}</summary>{move ||md(c,description.get())}</details>
                 {new.then(||library::saved(c,Some(description)))}
             </div>
+            {new.then(||view!{
+                <div class="stack tight dropzone create-dropzone" class:over=move || drop_over.get()>
+                    <div class="spread">
+                        <span class="dropzone-label">{icon("attachment")}{c.t("Screenshots & attachments","Скриншоты и вложения")}</span>
+                        <label class="inline-action pick-files">
+                            <input type="file" multiple accept="image/*,*/*" aria-label=c.t("Add screenshots or files","Добавить скриншоты или файлы")
+                                on:change=move |e| {
+                                    let el = event_target::<web_sys::HtmlInputElement>(&e);
+                                    if let Some(list) = el.files() {
+                                        let files: Vec<web_sys::File> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+                                        queue_files(pending_files, next_file_id, files);
+                                    }
+                                    el.set_value("");
+                                }/>
+                            {icon("upload")}{c.t("Choose files","Выбрать файлы")}
+                        </label>
+                    </div>
+                    <small class="dropzone-hint">{c.t("Drag and drop screenshots or files here, or paste from clipboard (Ctrl+V).","Перетащите скриншоты или файлы сюда либо вставьте из буфера обмена (Ctrl+V).")}</small>
+                    {move || {
+                        let items = pending_files.get();
+                        (!items.is_empty()).then(|| view!{
+                            <div class="pending-files">
+                                {items.into_iter().map(|item| {
+                                    let fid = item.id;
+                                    let preview = item.preview;
+                                    let fname = item.name.clone();
+                                    let fsize = records::format_size(item.size);
+                                    view! {
+                                        <div class="pending-file">
+                                            {move || {
+                                                let src = preview.get();
+                                                (!src.is_empty()).then(|| view!{<img class="attachment-thumb" src=src alt=fname.clone()/>})
+                                            }}
+                                            <div class="pending-file-meta">
+                                                <span class="pending-file-name">{item.name}</span>
+                                                <small>{fsize}</small>
+                                            </div>
+                                            <button type="button" class="remove-pending" aria-label=c.t("Remove","Удалить") on:click=move |_| {
+                                                pending_files.update(|list| list.retain(|f| f.id != fid));
+                                            }>{icon("close")}</button>
+                                        </div>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        })
+                    }}
+                </div>
+            })}
             <div class="duo">
                 {pick("type",c.t("Type","Тип"),types,if new{"Task".into()}else{txt(t,"type")})}
                 {pick("status",c.t("Status","Статус"),statuses,status)}
@@ -350,8 +495,75 @@ pub fn detail(c: Ctx, id: i64) -> AnyView {
             let data = t.clone();
             let reports = rows(&t, "reports");
             let ticket_type = label(c, &txt(&t, "type"));
+            let page_drop = RwSignal::new(false);
+            let upload_status = RwSignal::new(String::new());
+            let attach_now = move |files: Vec<web_sys::File>| {
+                if archived || files.is_empty() || c.busy.get_untracked() {
+                    return;
+                }
+                c.busy.set(true);
+                upload_status.set(c.t("Uploading attachments…", "Загрузка вложений…").into());
+                spawn_local(async move {
+                    let (ok, failed) = records::upload_files(c, pid, "ticket_id", id, files).await;
+                    c.busy.set(false);
+                    if !upload_status.is_disposed() {
+                        upload_status.set(String::new());
+                    }
+                    if failed > 0 {
+                        c.error.set(
+                            c.t(
+                                "Upload failed. Check size and access.",
+                                "Не удалось загрузить. Проверьте размер и права доступа.",
+                            )
+                            .into(),
+                        );
+                    }
+                    if ok > 0 {
+                        c.refresh();
+                    }
+                });
+            };
             view!{
-            <div class="ticket-page">
+            <div class="ticket-page" class:drop-active=move || !archived && page_drop.get()
+                on:dragover=move |e: web_sys::DragEvent| {
+                    if !archived && e.data_transfer().is_some() {
+                        e.prevent_default();
+                        page_drop.set(true);
+                    }
+                }
+                on:dragleave=move |e: web_sys::DragEvent| {
+                    if e.related_target().is_none() {
+                        page_drop.set(false);
+                    }
+                }
+                on:drop=move |e: web_sys::DragEvent| {
+                    if !archived {
+                        e.prevent_default();
+                        page_drop.set(false);
+                        if let Some(dt) = e.data_transfer() {
+                            let files = records::extract_transfer_files(&dt);
+                            if !files.is_empty() {
+                                attach_now(files);
+                            }
+                        }
+                    }
+                }
+                on:paste=move |e: web_sys::ClipboardEvent| {
+                    if !archived && let Some(dt) = e.clipboard_data() {
+                        let files = records::extract_transfer_files(&dt);
+                        if !files.is_empty() {
+                            e.prevent_default();
+                            attach_now(files);
+                        }
+                    }
+                }>
+                {move || (!archived && page_drop.get()).then(||view!{
+                    <div class="ticket-drop-banner">{icon("upload")}{c.t("Drop screenshots or files to attach to this ticket","Перетащите скриншоты или файлы, чтобы прикрепить к задаче")}</div>
+                })}
+                {move || {
+                    let status = upload_status.get();
+                    (!status.is_empty()).then(||view!{<div class="sync" role="status">{status}</div>})
+                }}
                 <div class="spread ticket-actions">
                     {back(c)}
                     {if archived{
@@ -421,7 +633,11 @@ fn history_diffs(c: Ctx, snap: &V, prev: Option<&V>) -> Vec<(String, String)> {
     if txt(old, "status") != txt(snap, "status") {
         diffs.push((
             c.t("Status", "Статус").into(),
-            format!("{} → {}", label(c, &txt(old, "status")), label(c, &txt(snap, "status"))),
+            format!(
+                "{} → {}",
+                label(c, &txt(old, "status")),
+                label(c, &txt(snap, "status"))
+            ),
         ));
     }
     if num(old, "priority") != num(snap, "priority") {
@@ -433,7 +649,11 @@ fn history_diffs(c: Ctx, snap: &V, prev: Option<&V>) -> Vec<(String, String)> {
     if txt(old, "type") != txt(snap, "type") {
         diffs.push((
             c.t("Type", "Тип").into(),
-            format!("{} → {}", label(c, &txt(old, "type")), label(c, &txt(snap, "type"))),
+            format!(
+                "{} → {}",
+                label(c, &txt(old, "type")),
+                label(c, &txt(snap, "type"))
+            ),
         ));
     }
     if txt(old, "title") != txt(snap, "title") {
@@ -609,7 +829,11 @@ fn parse_github_url(url: &str) -> Option<(&'static str, String, String)> {
     match parts[2] {
         "pull" => Some(("pr", repo, format!("PR #{ref_part}"))),
         "issues" => Some(("issue", repo, format!("Issue #{ref_part}"))),
-        "commit" => Some(("commit", repo, format!("Commit {}", &ref_part[..ref_part.len().min(7)]))),
+        "commit" => Some((
+            "commit",
+            repo,
+            format!("Commit {}", &ref_part[..ref_part.len().min(7)]),
+        )),
         _ => None,
     }
 }
@@ -676,7 +900,14 @@ fn github_panel(c: Ctx, t: &V) -> AnyView {
             continue;
         }
         if let Some((_, repo, label_text)) = parse_github_url(url) {
-            entries.push((label_text, repo, String::new(), url.clone(), String::new(), String::new()));
+            entries.push((
+                label_text,
+                repo,
+                String::new(),
+                url.clone(),
+                String::new(),
+                String::new(),
+            ));
         }
     }
     let copied = RwSignal::new(false);

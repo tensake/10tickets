@@ -745,6 +745,50 @@ summary .user-photo, .presence .user-photo { margin-inline-end:.42rem; }
 .webhook-url { display:inline-flex; align-items:center; gap:.45rem; flex-wrap:wrap; font-size:.84rem; }
 .discord-avatar-preview img { width:2rem; height:2rem; border-radius:50%; object-fit:cover; }
 .tickets .disclosure { display:inline-flex; align-items:center; gap:.45rem; }
+
+/* Screenshot upload dropzones, clipboard paste and attachment thumbnails */
+.dropzone {
+    padding:.8rem; border-radius:var(--ak-radius);
+    border:1.5px dashed var(--line); background:var(--soft);
+    transition:border-color .15s, background-color .15s;
+}
+.dropzone.over, .drop-active > .dropzone, .ticket-form.drop-active .create-dropzone {
+    border-color:var(--ak-accent); background:var(--tint);
+}
+.dropzone-label { display:inline-flex; align-items:center; gap:.4rem; font-weight:600; font-size:.88rem; color:var(--ink); }
+.dropzone-hint { font-size:.8rem; color:var(--dim); }
+.pick-files { position:relative; cursor:pointer; }
+.pick-files input[type=file] {
+    position:absolute; inset:0; opacity:0; width:1px; height:1px; overflow:hidden;
+}
+.pending-files {
+    display:grid; grid-template-columns:repeat(auto-fill,minmax(min(11rem,100%),1fr));
+    gap:.55rem; margin-top:.35rem;
+}
+.pending-file {
+    position:relative; display:grid; gap:.35rem; padding:.5rem;
+    border-radius:var(--ak-radius); background:var(--raised); border:1px solid var(--line);
+}
+.pending-file-meta { display:grid; gap:.1rem; min-width:0; padding-inline-end:1.8rem; }
+.pending-file-name { font-size:.8rem; font-weight:580; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tickets .remove-pending {
+    position:absolute; top:.35rem; inset-inline-end:.35rem;
+    min-height:1.75rem; min-width:1.75rem; padding:.2rem;
+    display:grid; place-items:center; color:var(--dim); background:var(--soft);
+}
+.tickets .remove-pending:hover { color:var(--ak-danger); background:var(--tint); }
+.attachment-item { padding:.5rem; border-radius:var(--ak-radius); background:var(--soft); }
+.attachment-thumb-link { display:block; border-radius:calc(var(--ak-radius) - 2px); overflow:hidden; }
+.attachment-thumb {
+    display:block; width:100%; max-height:9rem; object-fit:cover;
+    border-radius:calc(var(--ak-radius) - 2px); background:var(--paper);
+}
+.ticket-drop-banner {
+    display:flex; align-items:center; justify-content:center; gap:.55rem;
+    padding:.75rem 1rem; margin-bottom:.8rem; border-radius:var(--ak-radius);
+    border:1.5px dashed var(--ak-accent); background:var(--tint);
+    color:var(--ak-accent); font-weight:620; font-size:.9rem;
+}
 .tickets .ticket-side .duo { grid-template-columns:minmax(0,1fr); }
 .ticket-side .ak-input[type=file] { width:100%; font-size:.85rem; }
 .ticket-page .ak-button { gap:.4rem; }

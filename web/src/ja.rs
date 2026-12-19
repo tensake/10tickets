@@ -264,7 +264,9 @@ pub fn translate(en: &'static str) -> &'static str {
         "GitHub repository (owner/repo or URL)" => "GitHub リポジトリ (owner/repo または URL)",
         "Enable GitHub webhook" => "GitHub Webhook を有効にする",
         "Auto-link PRs, commits and issues" => "PR・コミット・Issue を自動リンク",
-        "Auto-move tickets to Review on PR open and Done on merge" => "PR 作成時にレビュー、マージ時に完了へ自動移動",
+        "Auto-move tickets to Review on PR open and Done on merge" => {
+            "PR 作成時にレビュー、マージ時に完了へ自動移動"
+        }
         "Rotate webhook signing secret" => "Webhook 署名シークレットを再生成",
         "Save GitHub settings" => "GitHub 設定を保存",
         "Enabled" => "有効",
@@ -552,6 +554,14 @@ pub fn translate(en: &'static str) -> &'static str {
             "アップロードできませんでした。サイズとアクセス権を確認してください。"
         }
         "Upload file" => "ファイルをアップロード",
+        "Screenshots & attachments" => "スクリーンショットと添付ファイル",
+        "Choose files" => "ファイルを選択",
+        "Add screenshots or files" => "スクリーンショットやファイルを追加",
+        "Uploading attachments…" => "添付ファイルをアップロード中…",
+        "Drop screenshots or files to attach to this ticket" => "スクリーンショットやファイルをドロップしてこのチケットに添付",
+        "Drop screenshots or files here, paste with Ctrl+V, or choose files" => "ここにドロップ、Ctrl+V で貼り付け、またはファイルを選択",
+        "Drag and drop screenshots or files here, or paste from clipboard (Ctrl+V)." => "スクリーンショットやファイルをドラッグ＆ドロップ、またはクリップボードから貼り付け (Ctrl+V) できます。",
+        "Ticket created, but some attachments failed to upload." => "チケットは作成されましたが、一部の添付ファイルのアップロードに失敗しました。",
         "Urgent" => "緊急",
         "Use a one-time code" => "ワンタイムコードを使う",
         "Use invitation code" => "招待コードを使う",

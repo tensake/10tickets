@@ -935,20 +935,38 @@ html { scrollbar-gutter:stable; }
 .snow-option { min-height:2.3rem; }
 #snowfall { position:fixed; inset:0; width:100%; height:100%; z-index:3; pointer-events:none; }
 @media screen and (forced-colors:none) {
-    .snow #main :where(.ak-section, .panel:not(.listing,details), .ticket-results, #board .card) { position:relative; }
-    .snow #main :where(.ak-section, .panel:not(.listing,details), .ticket-results, #board .card, #board h2)::after {
+    .snow #main :where(
+        .work-grid:not(.more-work) > .ak-section,
+        .ticket-results,
+        .ticket-summary,
+        .ticket-side > .panel:first-child,
+        .settings-layout > .stack > :where(.ak-section, .panel):first-child,
+        #preferences > .ak-section:first-child,
+        .workspace-hub .home > .stack > .panel:first-child,
+        .workspace-hub .home > .panel,
+        .idea-list > .proposal:first-of-type
+    ) { position:relative; }
+    .snow #main :where(
+        .work-grid:not(.more-work) > .ak-section,
+        .ticket-results,
+        .ticket-summary,
+        .ticket-side > .panel:first-child,
+        .settings-layout > .stack > :where(.ak-section, .panel):first-child,
+        #preferences > .ak-section:first-child,
+        .workspace-hub .home > .stack > .panel:first-child,
+        .workspace-hub .home > .panel,
+        .idea-list > .proposal:first-of-type,
+        #board h2
+    )::after {
         content:""; position:absolute; pointer-events:none;
         inset-inline:calc(var(--ak-radius) * .8); bottom:calc(100% - 1px);
-        height:13px; background:var(--drift-0) center / 100% 100% no-repeat;
-        filter:drop-shadow(0 1px 1px #6381a646);
+        height:10px; opacity:.88; background:var(--drift-0) center / 100% 100% no-repeat;
+        filter:drop-shadow(0 1px 1px #6381a640);
     }
-    .snow #main :is(.ak-section,.panel):nth-child(even)::after { background-image:var(--drift-1); }
-    .snow #main :is(.proposal,.work-widget,.ticket-side .panel)::after { height:10px; }
-    .snow #main :is(.proposal,.work-widget):nth-child(3n)::after { background-image:var(--drift-2); }
-    .snow #board h2::after { bottom:calc(100% - 6px); height:7px; background-image:var(--drift-1); }
+    .snow #main .work-grid:not(.more-work) > .ak-section:nth-child(even)::after { background-image:var(--drift-1); }
+    .snow #main .ticket-side > .panel:first-child::after { height:8px; background-image:var(--drift-1); }
+    .snow #board h2::after { bottom:calc(100% - 5px); height:6px; background-image:var(--drift-1); opacity:.82; }
     .snow #board .lane:nth-child(even) h2::after { background-image:var(--drift-2); }
-    .snow #board .card::after { bottom:calc(100% - 4px); height:7px; right:28%; background-image:var(--drift-2); opacity:.86; }
-    .snow #board .card:nth-child(odd)::after { left:35%; right:5%; background-image:var(--drift-0); }
 }
 @media print, (forced-colors:active), (prefers-reduced-motion:reduce) { #snowfall { display:none; } }
 

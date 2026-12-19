@@ -193,7 +193,7 @@ fn workspace(c: Ctx, pid: i64, compact: Signal<bool>) -> AnyView {
         }))}
     }.into_any()
 }
-fn narrow() -> bool {
+pub fn narrow() -> bool {
     window()
         .inner_width()
         .ok()
@@ -224,6 +224,9 @@ pub fn layout(c: Ctx) -> AnyView {
         if small.get_untracked() != value {
             small.set(value);
             c.mobile.set(false);
+            if !c.view_explicit.get_untracked() {
+                c.board.set(!value);
+            }
         }
     });
     on_cleanup(move || resize.remove());
@@ -269,7 +272,7 @@ pub fn layout(c: Ctx) -> AnyView {
                         <kbd>"Ctrl K"</kbd>
                     </form>
                     <span class="wire" class:live=move ||c.online.get() role="status">{move ||if c.online.get(){c.t("Live","Онлайн")}else{c.t("Reconnecting","Подключение")}}</span>
-                    {move ||(c.route.get().project!=0).then(||view!{<a class="primary" id="quick-create" on:click=move |_|c.filter.update(|v|v["new"]=V::Null) href=c.href("new")>{icon("plus")}{c.t("Create","Создать")}</a>})}
+                    {move ||(c.route.get().project!=0).then(||view!{<a class="primary" id="quick-create" aria-label=c.t("Create","Создать") on:click=move |_|c.filter.update(|v|v["new"]=V::Null) href=c.href("new")>{icon("plus")}<span class="create-label">{c.t("Create","Создать")}</span></a>})}
                     {alerts::bell(c)}
                 </header>
                 <main id="main" on:input=move |e|{

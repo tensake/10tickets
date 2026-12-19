@@ -139,7 +139,7 @@ fn filters(c: Ctx, ctx: &V, page: &str) -> AnyView {
             <button type="button" data-view="board" aria-pressed=move ||c.board.get().to_string() on:click=move |_|switch_view(c,true)>{icon("board")}{label(c,"board")}</button>
             <button type="button" data-view="list" aria-pressed=move ||(!c.board.get()).to_string() on:click=move |_|switch_view(c,false)>{icon("list")}{c.t("List","Список")}</button>
         </div>})}
-        <button class="mobile-filters" aria-expanded=move ||expanded.get().to_string() on:click=move |_|expanded.update(|v|*v = !*v)>{icon("settings")}{c.t("Filters","Фильтры")}</button>
+        <button type="button" class="mobile-filters" class:has-active=move || c.filter.with(|f| ["q", "status", "label"].iter().any(|k| !txt(f, k).is_empty())) aria-expanded=move ||expanded.get().to_string() on:click=move |_|expanded.update(|v|*v = !*v)>{icon("settings")}{c.t("Filters","Фильтры")}</button>
         <form id="filters" class="filters" on:input=move |e|{
             e.stop_propagation();
             if event_target::<web_sys::Element>(&e).tag_name()=="SELECT"{apply(0);}

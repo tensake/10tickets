@@ -6,7 +6,7 @@ try {
   const color = sessionStorage.getItem("10tickets.background");
   if (color && CSS.supports("color", color)) document.body.style.backgroundColor = color;
 } catch {}
-init().catch(error => {
+init({ module_or_path: new URL("./tickets_bg.wasm", import.meta.url) }).catch(error => {
   console.error(error);
   document.body.textContent = "10Tickets: failed to load. Refresh this page. Не удалось запустить приложение. Обновите страницу.";
 });

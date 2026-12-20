@@ -1076,6 +1076,14 @@ async fn avatar_and_navigation_are_scoped_to_their_owner() {
         .await
         .unwrap();
     assert_eq!(disabled_resp.status(), StatusCode::NOT_FOUND);
+    // Static web assets must return Cache-Control: no-cache so proxies/CDNs
+    // never mix cached JS glue with a newly deployed WASM binary.
+    let asset_resp = app
+        .clone()
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(asset_resp.headers()[header::CACHE_CONTROL], "no-cache");
 }
 
 #[tokio::test]

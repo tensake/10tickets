@@ -20,3 +20,20 @@ assets=${metadata#*$'\n'}/assets
 wasm-bindgen --target web --no-typescript --out-dir web/dist --out-name tickets "$out/$target/$profile/tentickets_web.wasm"
 cp web/{index.html,start.js,snow.js,mark.svg} "$assets"/aikyatchi.{js,css} web/dist/
 cat web/app.css web/style-board-polish.css > web/dist/app.css
+python3 - <<'PY'
+import hashlib, pathlib, tomllib
+dist = pathlib.Path("web/dist")
+ver = tomllib.loads(pathlib.Path("web/Cargo.toml").read_text())["package"]["version"]
+digest = hashlib.sha256((dist / "tickets_bg.wasm").read_bytes()).hexdigest()[:8]
+tag = f"{ver}-{digest}"
+index = dist / "index.html"
+html = index.read_text()
+for asset in ("/aikyatchi.css", "/app.css", "/start.js"):
+    html = html.replace(f'"{asset}"', f'"{asset}?v={tag}"')
+index.write_text(html)
+start = dist / "start.js"
+js = start.read_text()
+for asset in ("./aikyatchi.js", "./snow.js", "./tickets.js", "./tickets_bg.wasm"):
+    js = js.replace(f'"{asset}"', f'"{asset}?v={tag}"')
+start.write_text(js)
+PY

@@ -206,7 +206,13 @@ async fn security(State(app): State<App>, req: Request, next: Next) -> Result<Re
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     if api {
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if !h.contains_key(header::CACHE_CONTROL) {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+    } else if !h.contains_key(header::CACHE_CONTROL) {
+        // Revalidate static assets via ETag so CDNs (e.g. Cloudflare) and browsers
+        // never mix stale JS glue with a newly deployed WASM binary.
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,

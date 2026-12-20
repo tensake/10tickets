@@ -2487,7 +2487,7 @@ dependencies = [
 
 [[package]]
 name = "tentickets"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "argon2",
  "async-stream",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "tentickets-web"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "aikyatchi",
  "gloo-net",
